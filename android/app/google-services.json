@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1049487702809",
+    "project_id": "talkie-9fdb2",
+    "storage_bucket": "talkie-9fdb2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1049487702809:android:1640df343fb6ffb726a388",
+        "android_client_info": {
+          "package_name": "com.example.talkie"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCF6hmFsh0hRilroBW77R3D7QCGvYg_ZZQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

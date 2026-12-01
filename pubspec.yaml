@@ -1,0 +1,34 @@
+name: talkie
+description: "A new Flutter project."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.5
+
+dependencies:
+  firebase_core: ^5.2.0
+  firebase_auth: any
+  cloud_firestore: any
+  flutter:
+    sdk: flutter
+  google_fonts: ^9.0.0
+  image_picker: ^1.2.4
+  file_selector: ^1.0.3
+  geolocator: ^13.0.0
+  url_launcher: ^6.3.1
+  http: ^1.5.0
+  flutter_map: ^8.1.1
+  latlong2: ^0.9.1
+  video_player: ^2.9.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/
