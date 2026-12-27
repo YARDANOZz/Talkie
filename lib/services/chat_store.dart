@@ -430,6 +430,41 @@ class ChatStore extends ChangeNotifier {
     }
   }
 
+  Future<PollVoteResult> voteOnPoll({
+    required String chatId,
+    required String messageId,
+    required int optionIndex,
+  }) async {
+    final requestEmail = UserSession.instance.email;
+    final requestUid = UserSession.instance.firebaseUid;
+    final requestGeneration = _requestGeneration;
+
+    final result = await DatabaseApiService.instance.voteChatPoll(
+      chatId: chatId,
+      messageId: messageId,
+      optionIndex: optionIndex,
+    );
+    if (!_isSessionCurrent(requestEmail, requestUid) ||
+        _requestGeneration != requestGeneration) {
+      return PollVoteResult.failure('Sesi login berubah. Silakan coba lagi.');
+    }
+    if (!result.success) return result;
+
+    _mutationVersion++;
+    final chat = getChatById(chatId);
+    if (chat != null) {
+      for (final message in chat.messages) {
+        if (message.id == messageId) {
+          message.pollVotes = Map<int, int>.from(result.votes);
+          message.pollVote = result.myVote;
+          break;
+        }
+      }
+      notifyListeners();
+    }
+    return result;
+  }
+
   Future<ChatRoomMutationResult> greetAndOpenChat({
     required String recipientEmail,
     String? message,

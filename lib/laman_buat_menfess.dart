@@ -423,9 +423,7 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
     final text = _contentController.text.trim();
     final imageBytes = _selectedImageBytes;
     if (text.isEmpty && imageBytes == null && _selectedVideoPath == null) {
-      _showErrorSnackBar(
-        'Tulis uneg-uneg atau ceritamu terlebih dahulu ya!',
-      );
+      _showErrorSnackBar('Tulis uneg-uneg atau ceritamu terlebih dahulu ya!');
       return;
     }
 
@@ -475,6 +473,34 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
       }
     }
 
+    String? uploadedVideoUrl;
+    if (_selectedVideoPath != null) {
+      try {
+        final uploadResult = await DatabaseApiService.instance
+            .uploadMenfessVideo(videoPath: _selectedVideoPath!);
+        if (!mounted) return;
+        if (!uploadResult.isSuccess) {
+          setState(() {
+            _isSubmitting = false;
+          });
+          _showErrorSnackBar(
+            uploadResult.errorMessage ?? 'Gagal mengunggah video.',
+          );
+          return;
+        }
+        uploadedVideoUrl = uploadResult.videoUrl;
+      } catch (_) {
+        if (!mounted) return;
+        setState(() {
+          _isSubmitting = false;
+        });
+        _showErrorSnackBar(
+          'Gagal mengunggah video. Periksa koneksi lalu coba lagi.',
+        );
+        return;
+      }
+    }
+
     if (!mounted) return;
 
     // Publish to server first; only show success after server confirms.
@@ -484,7 +510,7 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
       tag: finalTag,
       category: _selectedCategory,
       imagePath: uploadedImageUrl,
-      videoPath: _selectedVideoPath,
+      videoPath: uploadedVideoUrl,
       baseType: baseType,
       isAnonymous: _isAnonymous,
       allowComments: _allowComments,
@@ -883,9 +909,7 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
                                       errorBuilder:
                                           (context, error, stackTrace) =>
                                               Container(
-                                                color: const Color(
-                                                  0xFF1E293B,
-                                                ),
+                                                color: const Color(0xFF1E293B),
                                                 alignment: Alignment.center,
                                                 child: Text(
                                                   'Gagal memuat preview gambar',
@@ -1405,10 +1429,9 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
                                     height: 18,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2.2,
-                                      valueColor:
-                                          AlwaysStoppedAnimation<Color>(
-                                            Colors.white,
-                                          ),
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        Colors.white,
+                                      ),
                                     ),
                                   ),
                                   const SizedBox(width: 10),

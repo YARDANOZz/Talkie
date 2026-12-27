@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
@@ -121,12 +122,11 @@ class CommentMutationResult {
   factory CommentMutationResult.success({
     MenfessComment? comment,
     int? repliesCount,
-  }) =>
-      CommentMutationResult._(
-        success: true,
-        comment: comment,
-        repliesCount: repliesCount,
-      );
+  }) => CommentMutationResult._(
+    success: true,
+    comment: comment,
+    repliesCount: repliesCount,
+  );
 
   factory CommentMutationResult.failure(String message) =>
       CommentMutationResult._(success: false, errorMessage: message);
@@ -151,13 +151,12 @@ class RepostMutationResult {
     required bool isReposted,
     String? repostPrivacy,
     required int repostCount,
-  }) =>
-      RepostMutationResult._(
-        success: true,
-        isReposted: isReposted,
-        repostPrivacy: repostPrivacy,
-        repostCount: repostCount,
-      );
+  }) => RepostMutationResult._(
+    success: true,
+    isReposted: isReposted,
+    repostPrivacy: repostPrivacy,
+    repostCount: repostCount,
+  );
 
   factory RepostMutationResult.failure(String message) =>
       RepostMutationResult._(success: false, errorMessage: message);
@@ -179,12 +178,11 @@ class PostLikeMutationResult {
   factory PostLikeMutationResult.success({
     required int likesCount,
     required bool isLiked,
-  }) =>
-      PostLikeMutationResult._(
-        success: true,
-        likesCount: likesCount,
-        isLiked: isLiked,
-      );
+  }) => PostLikeMutationResult._(
+    success: true,
+    likesCount: likesCount,
+    isLiked: isLiked,
+  );
 
   factory PostLikeMutationResult.failure(String message) =>
       PostLikeMutationResult._(success: false, errorMessage: message);
@@ -224,12 +222,11 @@ class CommentLikeMutationResult {
   factory CommentLikeMutationResult.success({
     required int likesCount,
     required bool isLiked,
-  }) =>
-      CommentLikeMutationResult._(
-        success: true,
-        likesCount: likesCount,
-        isLiked: isLiked,
-      );
+  }) => CommentLikeMutationResult._(
+    success: true,
+    likesCount: likesCount,
+    isLiked: isLiked,
+  );
 
   factory CommentLikeMutationResult.failure(String message) =>
       CommentLikeMutationResult._(success: false, errorMessage: message);
@@ -266,8 +263,10 @@ class ChatRoomMutationResult {
     this.reused = false,
   });
 
-  factory ChatRoomMutationResult.success(ChatRoom room, {bool reused = false}) =>
-      ChatRoomMutationResult._(success: true, room: room, reused: reused);
+  factory ChatRoomMutationResult.success(
+    ChatRoom room, {
+    bool reused = false,
+  }) => ChatRoomMutationResult._(success: true, room: room, reused: reused);
 
   factory ChatRoomMutationResult.failure(String message) =>
       ChatRoomMutationResult._(success: false, errorMessage: message);
@@ -310,13 +309,12 @@ class ChatMediaUploadResult {
     required String mediaUrl,
     required String fileName,
     required String fileSize,
-  }) =>
-      ChatMediaUploadResult._(
-        success: true,
-        mediaUrl: mediaUrl,
-        fileName: fileName,
-        fileSize: fileSize,
-      );
+  }) => ChatMediaUploadResult._(
+    success: true,
+    mediaUrl: mediaUrl,
+    fileName: fileName,
+    fileSize: fileSize,
+  );
 
   factory ChatMediaUploadResult.failure(String message) =>
       ChatMediaUploadResult._(success: false, errorMessage: message);
@@ -355,6 +353,57 @@ class MenfessImageUploadResult {
       MenfessImageUploadResult._(errorMessage: message);
 
   bool get isSuccess => imageUrl != null;
+}
+
+class MenfessVideoUploadResult {
+  final String? videoUrl;
+  final String? errorMessage;
+
+  const MenfessVideoUploadResult._({this.videoUrl, this.errorMessage});
+
+  factory MenfessVideoUploadResult.success(String videoUrl) =>
+      MenfessVideoUploadResult._(videoUrl: videoUrl);
+
+  factory MenfessVideoUploadResult.failure(String message) =>
+      MenfessVideoUploadResult._(errorMessage: message);
+
+  bool get isSuccess => videoUrl != null;
+}
+
+class PollVoteResult {
+  final bool success;
+  final Map<int, int> votes;
+  final int? myVote;
+  final String? errorMessage;
+
+  const PollVoteResult._({
+    required this.success,
+    this.votes = const {},
+    this.myVote,
+    this.errorMessage,
+  });
+
+  factory PollVoteResult.success({
+    required Map<int, int> votes,
+    required int myVote,
+  }) => PollVoteResult._(success: true, votes: votes, myVote: myVote);
+
+  factory PollVoteResult.failure(String message) =>
+      PollVoteResult._(success: false, errorMessage: message);
+}
+
+Map<int, int> _parsePollVotes(dynamic raw) {
+  final result = <int, int>{};
+  if (raw is Map) {
+    raw.forEach((key, value) {
+      final index = int.tryParse(key.toString());
+      final count = value is num ? value.toInt() : int.tryParse('$value');
+      if (index != null && index >= 0 && count != null && count >= 0) {
+        result[index] = count;
+      }
+    });
+  }
+  return result;
 }
 
 class DatabaseApiService {
@@ -425,8 +474,9 @@ class DatabaseApiService {
 
   Future<bool> checkHealth() async {
     try {
-      final res =
-          await http.get(_uri('/health'), headers: await _headers()).timeout(_timeout);
+      final res = await http
+          .get(_uri('/health'), headers: await _headers())
+          .timeout(_timeout);
       return res.statusCode == 200;
     } catch (_) {
       return false;
@@ -503,10 +553,7 @@ class DatabaseApiService {
           .post(
             _uri('/users/follow'),
             headers: await _headers(),
-            body: jsonEncode({
-              'target_email': targetEmail,
-              'action': action,
-            }),
+            body: jsonEncode({'target_email': targetEmail, 'action': action}),
           )
           .timeout(_timeout);
       if (res.statusCode != 200) return null;
@@ -690,7 +737,8 @@ class DatabaseApiService {
         }
         return null;
       }
-      return decoded['message'] as String? ?? 'Gagal menyimpan profil ke server.';
+      return decoded['message'] as String? ??
+          'Gagal menyimpan profil ke server.';
     } catch (e) {
       debugPrint('Talkie DB updateProfile error: $e');
       return 'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.';
@@ -870,9 +918,9 @@ class DatabaseApiService {
         );
       }
 
-      final streamedRes = await request
-          .send()
-          .timeout(const Duration(seconds: 30));
+      final streamedRes = await request.send().timeout(
+        const Duration(seconds: 30),
+      );
       final res = await http.Response.fromStream(streamedRes);
 
       if (!_isSessionCurrent(requestUid)) {
@@ -936,6 +984,153 @@ class DatabaseApiService {
       debugPrint('Talkie DB uploadMenfessImage gagal: ${e.runtimeType}');
       return MenfessImageUploadResult.failure(
         'Gagal mengunggah gambar. Periksa koneksi lalu coba lagi.',
+      );
+    }
+  }
+
+  String _resolveMenfessVideoFileName(String? fileName, String videoPath) {
+    var name = fileName?.trim() ?? '';
+    if (name.isEmpty) {
+      final cleanPath = videoPath.trim().replaceAll('\\', '/');
+      final base = cleanPath.split('/').last;
+      if (base.isNotEmpty && !base.contains(':')) {
+        name = base;
+      }
+    }
+    if (name.isEmpty) {
+      name = 'menfess_${DateTime.now().millisecondsSinceEpoch}.mp4';
+    }
+    const allowedExtensions = [
+      'mp4',
+      'mov',
+      'webm',
+      'mkv',
+      'avi',
+      'm4v',
+      '3gp',
+    ];
+    final dot = name.lastIndexOf('.');
+    final ext = dot != -1 ? name.substring(dot + 1).toLowerCase() : '';
+    if (!allowedExtensions.contains(ext)) {
+      final stem = dot != -1 ? name.substring(0, dot) : name;
+      name = '$stem.mp4';
+    }
+    return name;
+  }
+
+  Future<MenfessVideoUploadResult> uploadMenfessVideo({
+    required String videoPath,
+    String? fileName,
+  }) async {
+    final cleanPath = videoPath.trim();
+    if (cleanPath.isEmpty) {
+      return MenfessVideoUploadResult.failure(
+        'File video tidak ditemukan. Pilih ulang video.',
+      );
+    }
+    final requestUid = _activeFirebaseUid();
+    if (Firebase.apps.isEmpty || requestUid == null) {
+      return MenfessVideoUploadResult.failure(
+        'Sesi login tidak ditemukan. Silakan masuk kembali.',
+      );
+    }
+
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null || user.uid != requestUid) {
+        return MenfessVideoUploadResult.failure(
+          'Sesi login tidak ditemukan. Silakan masuk kembali.',
+        );
+      }
+
+      final token = await user.getIdToken();
+      if (token == null || token.isEmpty) {
+        return MenfessVideoUploadResult.failure(
+          'Gagal mendapatkan token autentikasi. Silakan masuk kembali.',
+        );
+      }
+
+      final request = http.MultipartRequest('POST', _uri('/menfess/video'));
+      request.headers['Accept'] = 'application/json';
+      request.headers['Authorization'] = 'Bearer $token';
+      final resolvedFileName = _resolveMenfessVideoFileName(
+        fileName,
+        cleanPath,
+      );
+      request.files.add(
+        await http.MultipartFile.fromPath(
+          'video',
+          cleanPath,
+          filename: resolvedFileName,
+        ),
+      );
+
+      final streamedRes = await request.send().timeout(
+        const Duration(seconds: 120),
+      );
+      final res = await http.Response.fromStream(streamedRes);
+
+      if (!_isSessionCurrent(requestUid)) {
+        return MenfessVideoUploadResult.failure(
+          'Sesi login berubah saat mengunggah video. Silakan coba lagi.',
+        );
+      }
+
+      Map<String, dynamic>? decoded;
+      try {
+        final parsed = jsonDecode(res.body);
+        if (parsed is Map<String, dynamic>) {
+          decoded = parsed;
+        }
+      } catch (_) {}
+
+      if (res.statusCode == 200 || res.statusCode == 201) {
+        final videoUrl = (decoded?['video_url'] as String?)?.trim();
+        final uri = videoUrl != null ? Uri.tryParse(videoUrl) : null;
+        if (videoUrl != null &&
+            uri != null &&
+            uri.scheme == 'https' &&
+            uri.host.isNotEmpty) {
+          return MenfessVideoUploadResult.success(videoUrl);
+        }
+        return MenfessVideoUploadResult.failure(
+          'Server tidak mengembalikan URL video HTTPS yang valid.',
+        );
+      }
+
+      if (res.statusCode == 401) {
+        return MenfessVideoUploadResult.failure(
+          'Sesi login tidak valid. Silakan masuk kembali.',
+        );
+      }
+
+      final serverMessage = (decoded?['message'] as String?)?.trim();
+      if (serverMessage != null && serverMessage.isNotEmpty) {
+        return MenfessVideoUploadResult.failure(serverMessage);
+      }
+
+      if (res.statusCode == 413) {
+        return MenfessVideoUploadResult.failure(
+          'Ukuran video terlalu besar. Maksimal 50 MB.',
+        );
+      }
+      if (res.statusCode == 422) {
+        return MenfessVideoUploadResult.failure(
+          'Video ditolak server. Gunakan format video maksimal 50 MB.',
+        );
+      }
+
+      return MenfessVideoUploadResult.failure(
+        'Gagal mengunggah video (HTTP ${res.statusCode}).',
+      );
+    } on TimeoutException {
+      return MenfessVideoUploadResult.failure(
+        'Unggah video terlalu lama. Periksa koneksi lalu coba lagi.',
+      );
+    } catch (e) {
+      debugPrint('Talkie DB uploadMenfessVideo gagal: ${e.runtimeType}');
+      return MenfessVideoUploadResult.failure(
+        'Gagal mengunggah video. Periksa koneksi lalu coba lagi.',
       );
     }
   }
@@ -1203,11 +1398,11 @@ class DatabaseApiService {
       final headers = await _headers();
       final res = method == 'PATCH'
           ? await http
-              .patch(uri, headers: headers, body: jsonEncode(body))
-              .timeout(_timeout)
+                .patch(uri, headers: headers, body: jsonEncode(body))
+                .timeout(_timeout)
           : await http
-              .post(uri, headers: headers, body: jsonEncode(body))
-              .timeout(_timeout);
+                .post(uri, headers: headers, body: jsonEncode(body))
+                .timeout(_timeout);
       if (res.statusCode == 200) {
         final decoded = jsonDecode(res.body) as Map<String, dynamic>;
         return RepostMutationResult.success(
@@ -1230,28 +1425,19 @@ class DatabaseApiService {
   Future<RepostMutationResult> repostPost(
     String postId, {
     String privacy = 'everyone',
-  }) =>
-      _submitRepost(
-        postId,
-        method: 'POST',
-        body: {'action': 'repost', 'privacy': privacy},
-      );
+  }) => _submitRepost(
+    postId,
+    method: 'POST',
+    body: {'action': 'repost', 'privacy': privacy},
+  );
 
-  Future<RepostMutationResult> unrepostPost(String postId) => _submitRepost(
-        postId,
-        method: 'POST',
-        body: {'action': 'unrepost'},
-      );
+  Future<RepostMutationResult> unrepostPost(String postId) =>
+      _submitRepost(postId, method: 'POST', body: {'action': 'unrepost'});
 
   Future<RepostMutationResult> updateRepostPrivacy(
     String postId,
     String privacy,
-  ) =>
-      _submitRepost(
-        postId,
-        method: 'PATCH',
-        body: {'privacy': privacy},
-      );
+  ) => _submitRepost(postId, method: 'PATCH', body: {'privacy': privacy});
 
   Future<List<ChatRoom>?> fetchChats({String? viewerEmail}) async {
     try {
@@ -1271,10 +1457,7 @@ class DatabaseApiService {
     }
   }
 
-  Future<ChatRoom?> fetchChatById(
-    String chatId, {
-    String? viewerEmail,
-  }) async {
+  Future<ChatRoom?> fetchChatById(String chatId, {String? viewerEmail}) async {
     try {
       final res = await http
           .get(_uri('/chats/$chatId'), headers: await _headers())
@@ -1424,16 +1607,12 @@ class DatabaseApiService {
       request.headers['Accept'] = 'application/json';
       request.headers['Authorization'] = 'Bearer $token';
       request.files.add(
-        http.MultipartFile.fromBytes(
-          'file',
-          bytes,
-          filename: fileName,
-        ),
+        http.MultipartFile.fromBytes('file', bytes, filename: fileName),
       );
 
-      final streamedRes = await request
-          .send()
-          .timeout(const Duration(seconds: 45));
+      final streamedRes = await request.send().timeout(
+        const Duration(seconds: 45),
+      );
       final res = await http.Response.fromStream(streamedRes);
 
       if (!_isSessionCurrent(requestUid)) {
@@ -1459,7 +1638,8 @@ class DatabaseApiService {
             uri.host.isNotEmpty) {
           return ChatMediaUploadResult.success(
             mediaUrl: mediaUrl,
-            fileName: (decoded?['file_name'] as String?)?.trim().isNotEmpty == true
+            fileName:
+                (decoded?['file_name'] as String?)?.trim().isNotEmpty == true
                 ? (decoded!['file_name'] as String).trim()
                 : fileName,
             fileSize: (decoded?['file_size'] as String?)?.trim() ?? '',
@@ -1495,6 +1675,45 @@ class DatabaseApiService {
       debugPrint('Talkie DB uploadChatMedia error: ${e.runtimeType}');
       return ChatMediaUploadResult.failure(
         'Gagal mengunggah media. Periksa koneksi lalu coba lagi.',
+      );
+    }
+  }
+
+  Future<PollVoteResult> voteChatPoll({
+    required String chatId,
+    required String messageId,
+    required int optionIndex,
+  }) async {
+    try {
+      final res = await http
+          .post(
+            _uri(
+              '/chats/$chatId/messages/${Uri.encodeComponent(messageId)}/poll-vote',
+            ),
+            headers: await _headers(),
+            body: jsonEncode({'option_index': optionIndex}),
+          )
+          .timeout(_timeout);
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+        final data = decoded['data'] as Map<String, dynamic>?;
+        if (data != null) {
+          return PollVoteResult.success(
+            votes: _parsePollVotes(data['poll_votes']),
+            myVote: (data['poll_my_vote'] as num?)?.toInt() ?? optionIndex,
+          );
+        }
+        return PollVoteResult.failure(
+          'Server tidak mengembalikan hasil polling.',
+        );
+      }
+      return PollVoteResult.failure(
+        _responseError(res, 'Gagal menyimpan pilihan polling.'),
+      );
+    } catch (e) {
+      debugPrint('Talkie DB voteChatPoll error: $e');
+      return PollVoteResult.failure(
+        'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.',
       );
     }
   }
@@ -1581,10 +1800,7 @@ class DatabaseApiService {
   Future<Map<String, dynamic>?> fetchNotifications() async {
     try {
       final res = await http
-          .get(
-            _uri('/notifications'),
-            headers: await _headers(),
-          )
+          .get(_uri('/notifications'), headers: await _headers())
           .timeout(_timeout);
       if (res.statusCode != 200) return null;
       return jsonDecode(res.body) as Map<String, dynamic>;
@@ -1607,10 +1823,7 @@ class DatabaseApiService {
   Future<void> markAllNotificationsRead() async {
     try {
       await http
-          .post(
-            _uri('/notifications/read-all'),
-            headers: await _headers(),
-          )
+          .post(_uri('/notifications/read-all'), headers: await _headers())
           .timeout(_timeout);
     } catch (e) {
       debugPrint('Talkie DB markAllNotificationsRead skipped: $e');
@@ -1665,7 +1878,8 @@ class DatabaseApiService {
       repostPrivacy: map['repost_privacy'] as String?,
       isSaved: map['is_saved'] as bool? ?? false,
       isUserPost: map['is_user_post'] as bool? ?? false,
-      isOwner: map['is_owner'] as bool? ?? (map['is_user_post'] as bool? ?? false),
+      isOwner:
+          map['is_owner'] as bool? ?? (map['is_user_post'] as bool? ?? false),
       imagePath: map['image_path'] as String?,
       videoPath: map['video_path'] as String?,
       musicTitle: map['music_title'] as String?,
@@ -1750,6 +1964,10 @@ class DatabaseApiService {
           fileSize: msg['file_size'] as String?,
           duration: msg['duration'] as String?,
           deliveryStatus: deliveryStatus,
+          pollVotes: _parsePollVotes(msg['poll_votes']),
+          pollVote: msg['poll_my_vote'] is num
+              ? (msg['poll_my_vote'] as num).toInt()
+              : null,
         );
       }).toList(),
     );
@@ -1768,8 +1986,11 @@ class DatabaseApiService {
   }
 
   String _colorToHex(Color color) {
-    final argb =
-        color.toARGB32().toRadixString(16).padLeft(8, '0').toUpperCase();
+    final argb = color
+        .toARGB32()
+        .toRadixString(16)
+        .padLeft(8, '0')
+        .toUpperCase();
     return '#${argb.substring(2)}';
   }
 }

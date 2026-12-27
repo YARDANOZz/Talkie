@@ -62,6 +62,7 @@ class _laman_isi_pesanState extends State<laman_isi_pesan> {
   bool _isAutoScrolling = false;
   bool _followAfterAutoScroll = false;
   bool _pinToLatest = false;
+  bool _isUserDragging = false;
   bool _isSendingMessage = false;
   String? _latestMessageId;
 
@@ -161,39 +162,34 @@ class _laman_isi_pesanState extends State<laman_isi_pesan> {
     final hasNewMessage = newestId != null && newestId != previousNewestId;
     _latestMessageId = newestId;
     if (hasNewMessage &&
+        !_isUserDragging &&
         (_pinToLatest || _isNearBottom() || _isAutoScrolling)) {
       _pinToLatest = true;
       _scheduleScroll(followLatest: true);
     }
   }
 
-  bool _handleScrollMetrics(ScrollMetricsNotification notification) {
-    if (!_hasLoadedInitialHistory ||
-        !_hasPositionedInitialScroll ||
-        !_pinToLatest) {
-      return false;
-    }
-    final metrics = notification.metrics;
-    if (metrics.hasContentDimensions &&
-        metrics.hasPixels &&
-        metrics.maxScrollExtent > metrics.pixels + 0.5) {
-      _scheduleScroll(followLatest: true);
-    }
-    return false;
-  }
-
-  bool _handleUserScroll(UserScrollNotification notification) {
-    if (notification.direction == ScrollDirection.idle) {
-      _pinToLatest = _isNearBottom();
-    } else if (notification.direction == ScrollDirection.forward) {
-      if (!_isNearBottom()) {
-        _pinToLatest = false;
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification is ScrollStartNotification) {
+      if (notification.dragDetails != null) {
+        _isUserDragging = true;
       }
-    } else if (notification.direction == ScrollDirection.reverse) {
-      final metrics = notification.metrics;
-      if (metrics.hasContentDimensions &&
-          metrics.maxScrollExtent - metrics.pixels <= _bottomFollowThreshold) {
-        _pinToLatest = true;
+    } else if (notification is ScrollEndNotification) {
+      _isUserDragging = false;
+      _pinToLatest = _isNearBottom();
+    } else if (notification is UserScrollNotification) {
+      if (notification.direction == ScrollDirection.forward) {
+        _pinToLatest = false;
+      } else if (notification.direction == ScrollDirection.reverse) {
+        final metrics = notification.metrics;
+        if (metrics.hasContentDimensions &&
+            metrics.maxScrollExtent - metrics.pixels <=
+                _bottomFollowThreshold) {
+          _pinToLatest = true;
+        }
+      } else if (notification.direction == ScrollDirection.idle) {
+        _isUserDragging = false;
+        _pinToLatest = _isNearBottom();
       }
     }
     return false;
@@ -270,6 +266,7 @@ class _laman_isi_pesanState extends State<laman_isi_pesan> {
   }
 
   void _scrollToBottom() {
+    _pinToLatest = true;
     _scheduleScroll(followLatest: true);
   }
 
@@ -1852,239 +1849,242 @@ class _laman_isi_pesanState extends State<laman_isi_pesan> {
             children: [
               // Chat Messages List
               Expanded(
-                child: NotificationListener<ScrollMetricsNotification>(
-                  onNotification: _handleScrollMetrics,
-                  child: NotificationListener<UserScrollNotification>(
-                    onNotification: _handleUserScroll,
-                    child: ListView(
-                      controller: _scrollController,
-                      physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 16,
-                      ),
-                      children: [
-                        // Timestamp Center Pill: "Hari ini, 14:15"
-                        Center(
-                          child: Container(
-                            margin: const EdgeInsets.only(bottom: 14),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF101725),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              'Hari Ini, 14:15',
-                              style: GoogleFonts.poppins(
-                                fontSize: 11,
-                                color: const Color(0xFF64748B),
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: _handleScrollNotification,
+                  child: ListView(
+                    controller: _scrollController,
+                    physics: const BouncingScrollPhysics(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 16,
+                    ),
+                    children: [
+                      // Timestamp Center Pill: "Hari ini, 14:15"
+                      Center(
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 14),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 4,
                           ),
-                        ),
-
-                        // Encryption & Anonymous Notice Box
-                        Container(
-                          margin: const EdgeInsets.only(bottom: 20),
-                          padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF0F1523),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: const Color(0xFF1C273B),
-                              width: 1,
-                            ),
+                            color: const Color(0xFF101725),
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Icon(
-                                Icons.lock_outline_rounded,
-                                size: 16,
-                                color: Color(0xFF38BDF8),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: RichText(
-                                  text: TextSpan(
-                                    style: GoogleFonts.poppins(
-                                      fontSize: 11.5,
-                                      color: const Color(0xFF94A3B8),
-                                      height: 1.4,
-                                    ),
-                                    children: [
-                                      const TextSpan(
-                                        text: 'Obrolan ini sepenuhnya anonim & terenkripsi end-to-end. Identitas aslimu disamarkan sebagai ',
-                                      ),
-                                      TextSpan(
-                                        text: '#Kamu',
-                                        style: GoogleFonts.poppins(
-                                          color: const Color(0xFF38BDF8),
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      const TextSpan(text: '.'),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
+                          child: Text(
+                            'Hari Ini, 14:15',
+                            style: GoogleFonts.poppins(
+                              fontSize: 11,
+                              color: const Color(0xFF64748B),
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
+                      ),
 
-                        // Message Bubbles
-                        if (messages.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 32),
-                            child: Column(
-                              children: [
-                                Text(
-                                  'Belum ada pesan dalam obrolan ini.\nKetuk salah satu sapaan di bawah untuk memulai!',
-                                  textAlign: TextAlign.center,
-                                  style: GoogleFonts.poppins(
-                                    fontSize: 12.5,
-                                    color: const Color(0xFF64748B),
-                                  ),
-                                ),
-                              ],
-                            ),
+                      // Encryption & Anonymous Notice Box
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 20),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F1523),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: const Color(0xFF1C273B),
+                            width: 1,
                           ),
-                        ...List.generate(messages.length, (index) {
-                          final msg = messages[index];
-                          final isMe = msg.isMe;
-                          final time = msg.time;
-                          final isSticker = msg.type == MessageType.sticker;
-                          final isMedia =
-                              msg.type == MessageType.image ||
-                              msg.type == MessageType.video;
-                          final isRich =
-                              msg.type == MessageType.poll ||
-                              msg.type == MessageType.event;
-
-                          Widget contentWidget;
-                          if (msg.type == MessageType.image) {
-                            contentWidget = _buildImageBubble(msg, isMe);
-                          } else if (msg.type == MessageType.video) {
-                            contentWidget = _buildVideoBubble(msg, isMe);
-                          } else if (msg.type == MessageType.audio) {
-                            contentWidget = _buildAudioBubble(msg, isMe);
-                          } else if (msg.type == MessageType.file) {
-                            contentWidget = _buildFileBubble(msg, isMe);
-                          } else if (msg.type == MessageType.sticker) {
-                            contentWidget = _buildStickerBubble(msg, isMe);
-                          } else if (msg.type == MessageType.poll) {
-                            contentWidget = _ChatPollCard(payload: msg.text);
-                          } else if (msg.type == MessageType.event) {
-                            contentWidget = _ChatEventCard(payload: msg.text);
-                          } else {
-                            contentWidget = Text(
-                              msg.text,
-                              style: GoogleFonts.poppins(
-                                fontSize: 13,
-                                color: isMe
-                                    ? Colors.white
-                                    : const Color(0xFFE2E8F0),
-                                height: 1.42,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.lock_outline_rounded,
+                              size: 16,
+                              color: Color(0xFF38BDF8),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: RichText(
+                                text: TextSpan(
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 11.5,
+                                    color: const Color(0xFF94A3B8),
+                                    height: 1.4,
+                                  ),
+                                  children: [
+                                    const TextSpan(
+                                      text: 'Obrolan ini sepenuhnya anonim & terenkripsi end-to-end. Identitas aslimu disamarkan sebagai ',
+                                    ),
+                                    TextSpan(
+                                      text: '#Kamu',
+                                      style: GoogleFonts.poppins(
+                                        color: const Color(0xFF38BDF8),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const TextSpan(text: '.'),
+                                  ],
+                                ),
                               ),
-                            );
-                          }
+                            ),
+                          ],
+                        ),
+                      ),
 
-                          Widget metaRow = Row(
-                            mainAxisSize: MainAxisSize.min,
+                      // Message Bubbles
+                      if (messages.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 32),
+                          child: Column(
                             children: [
                               Text(
-                                time,
+                                'Belum ada pesan dalam obrolan ini.\nKetuk salah satu sapaan di bawah untuk memulai!',
+                                textAlign: TextAlign.center,
                                 style: GoogleFonts.poppins(
-                                  fontSize: 10,
-                                  color: isMe
-                                      ? Colors.white.withValues(alpha: 0.78)
-                                      : const Color(0xFF64748B),
+                                  fontSize: 12.5,
+                                  color: const Color(0xFF64748B),
                                 ),
                               ),
-                              if (isMe) ...[
-                                const SizedBox(width: 4),
-                                _buildDeliveryStatusIcon(msg.deliveryStatus),
-                              ],
                             ],
-                          );
-                          if (isSticker) {
-                            metaRow = Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xE6080C14),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: metaRow,
-                            );
-                          }
+                          ),
+                        ),
+                      ...List.generate(messages.length, (index) {
+                        final msg = messages[index];
+                        final isMe = msg.isMe;
+                        final time = msg.time;
+                        final isSticker = msg.type == MessageType.sticker;
+                        final isMedia =
+                            msg.type == MessageType.image ||
+                            msg.type == MessageType.video;
+                        final isRich =
+                            msg.type == MessageType.poll ||
+                            msg.type == MessageType.event;
 
-                          return Align(
-                            alignment: isMe
-                                ? Alignment.centerRight
-                                : Alignment.centerLeft,
-                            child: Container(
-                              margin: const EdgeInsets.only(bottom: 12),
-                              constraints: BoxConstraints(
-                                maxWidth:
-                                    MediaQuery.of(context).size.width * 0.78,
-                              ),
-                              padding: isSticker
-                                  ? EdgeInsets.zero
-                                  : isMedia
-                                  ? const EdgeInsets.all(6)
-                                  : isRich
-                                  ? const EdgeInsets.all(10)
-                                  : const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 10,
-                                    ),
-                              decoration: isSticker
-                                  ? null
-                                  : BoxDecoration(
-                                      color: isRich
-                                          ? const Color(0xFF0F1523)
-                                          : isMe
-                                          ? const Color(0xFF2563EB)
-                                          : const Color(0xFF101725),
-                                      borderRadius: BorderRadius.only(
-                                        topLeft: const Radius.circular(18),
-                                        topRight: const Radius.circular(18),
-                                        bottomLeft: Radius.circular(
-                                          isMe ? 18 : 4,
-                                        ),
-                                        bottomRight: Radius.circular(
-                                          isMe ? 4 : 18,
-                                        ),
-                                      ),
-                                      border: (isMe && !isRich)
-                                          ? null
-                                          : Border.all(
-                                              color: const Color(0xFF1D283C),
-                                              width: 1,
-                                            ),
-                                    ),
-                              child: Column(
-                                crossAxisAlignment: isMe
-                                    ? CrossAxisAlignment.end
-                                    : CrossAxisAlignment.start,
-                                children: [
-                                  contentWidget,
-                                  const SizedBox(height: 4),
-                                  metaRow,
-                                ],
-                              ),
+                        Widget contentWidget;
+                        if (msg.type == MessageType.image) {
+                          contentWidget = _buildImageBubble(msg, isMe);
+                        } else if (msg.type == MessageType.video) {
+                          contentWidget = _buildVideoBubble(msg, isMe);
+                        } else if (msg.type == MessageType.audio) {
+                          contentWidget = _buildAudioBubble(msg, isMe);
+                        } else if (msg.type == MessageType.file) {
+                          contentWidget = _buildFileBubble(msg, isMe);
+                        } else if (msg.type == MessageType.sticker) {
+                          contentWidget = _buildStickerBubble(msg, isMe);
+                        } else if (msg.type == MessageType.poll) {
+                          contentWidget = _ChatPollCard(
+                            chatId: _activeChatId,
+                            messageId: msg.id,
+                            payload: msg.text,
+                            initialVotes: msg.pollVotes,
+                            initialVote: msg.pollVote,
+                          );
+                        } else if (msg.type == MessageType.event) {
+                          contentWidget = _ChatEventCard(payload: msg.text);
+                        } else {
+                          contentWidget = Text(
+                            msg.text,
+                            style: GoogleFonts.poppins(
+                              fontSize: 13,
+                              color: isMe
+                                  ? Colors.white
+                                  : const Color(0xFFE2E8F0),
+                              height: 1.42,
                             ),
                           );
-                        }),
-                      ],
-                    ),
+                        }
+
+                        Widget metaRow = Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              time,
+                              style: GoogleFonts.poppins(
+                                fontSize: 10,
+                                color: isMe
+                                    ? Colors.white.withValues(alpha: 0.78)
+                                    : const Color(0xFF64748B),
+                              ),
+                            ),
+                            if (isMe) ...[
+                              const SizedBox(width: 4),
+                              _buildDeliveryStatusIcon(msg.deliveryStatus),
+                            ],
+                          ],
+                        );
+                        if (isSticker) {
+                          metaRow = Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xE6080C14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: metaRow,
+                          );
+                        }
+
+                        return Align(
+                          alignment: isMe
+                              ? Alignment.centerRight
+                              : Alignment.centerLeft,
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            constraints: BoxConstraints(
+                              maxWidth:
+                                  MediaQuery.of(context).size.width * 0.78,
+                            ),
+                            padding: isSticker
+                                ? EdgeInsets.zero
+                                : isMedia
+                                ? const EdgeInsets.all(6)
+                                : isRich
+                                ? const EdgeInsets.all(10)
+                                : const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                            decoration: isSticker
+                                ? null
+                                : BoxDecoration(
+                                    color: isRich
+                                        ? const Color(0xFF0F1523)
+                                        : isMe
+                                        ? const Color(0xFF2563EB)
+                                        : const Color(0xFF101725),
+                                    borderRadius: BorderRadius.only(
+                                      topLeft: const Radius.circular(18),
+                                      topRight: const Radius.circular(18),
+                                      bottomLeft: Radius.circular(
+                                        isMe ? 18 : 4,
+                                      ),
+                                      bottomRight: Radius.circular(
+                                        isMe ? 4 : 18,
+                                      ),
+                                    ),
+                                    border: (isMe && !isRich)
+                                        ? null
+                                        : Border.all(
+                                            color: const Color(0xFF1D283C),
+                                            width: 1,
+                                          ),
+                                  ),
+                            child: Column(
+                              crossAxisAlignment: isMe
+                                  ? CrossAxisAlignment.end
+                                  : CrossAxisAlignment.start,
+                              children: [
+                                contentWidget,
+                                const SizedBox(height: 4),
+                                metaRow,
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
                   ),
                 ),
               ),
@@ -3121,16 +3121,62 @@ class _ChatPollComposerSheetState extends State<_ChatPollComposerSheet> {
 }
 
 class _ChatPollCard extends StatefulWidget {
-  const _ChatPollCard({required this.payload});
+  const _ChatPollCard({
+    required this.chatId,
+    required this.messageId,
+    required this.payload,
+    required this.initialVotes,
+    required this.initialVote,
+  });
 
+  final String chatId;
+  final String messageId;
   final String payload;
+  final Map<int, int> initialVotes;
+  final int? initialVote;
 
   @override
   State<_ChatPollCard> createState() => _ChatPollCardState();
 }
 
 class _ChatPollCardState extends State<_ChatPollCard> {
-  int _selected = -1;
+  late Map<int, int> _votes;
+  int? _selected;
+  int? _votingIndex;
+  bool _isVoting = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _votes = Map<int, int>.from(widget.initialVotes);
+    _selected = widget.initialVote;
+  }
+
+  @override
+  void didUpdateWidget(covariant _ChatPollCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_isVoting) return;
+    if (oldWidget.messageId != widget.messageId) {
+      _votes = Map<int, int>.from(widget.initialVotes);
+      _selected = widget.initialVote;
+      _error = null;
+      return;
+    }
+    if (widget.initialVote != oldWidget.initialVote ||
+        !_sameVotes(widget.initialVotes, oldWidget.initialVotes)) {
+      _votes = Map<int, int>.from(widget.initialVotes);
+      _selected = widget.initialVote;
+    }
+  }
+
+  bool _sameVotes(Map<int, int> a, Map<int, int> b) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
+  }
 
   Map<String, dynamic> _decode() {
     try {
@@ -3138,6 +3184,31 @@ class _ChatPollCardState extends State<_ChatPollCard> {
       if (decoded is Map) return Map<String, dynamic>.from(decoded);
     } catch (_) {}
     return const {};
+  }
+
+  Future<void> _handleVote(int index) async {
+    if (_isVoting) return;
+    setState(() {
+      _isVoting = true;
+      _votingIndex = index;
+      _error = null;
+    });
+    final result = await ChatStore.instance.voteOnPoll(
+      chatId: widget.chatId,
+      messageId: widget.messageId,
+      optionIndex: index,
+    );
+    if (!mounted) return;
+    setState(() {
+      _isVoting = false;
+      _votingIndex = null;
+      if (result.success) {
+        _votes = Map<int, int>.from(result.votes);
+        _selected = result.myVote ?? index;
+      } else {
+        _error = result.errorMessage ?? 'Gagal menyimpan pilihan polling.';
+      }
+    });
   }
 
   @override
@@ -3154,6 +3225,7 @@ class _ChatPollCardState extends State<_ChatPollCard> {
         style: GoogleFonts.poppins(color: Colors.white, fontSize: 13),
       );
     }
+    final totalVotes = _votes.values.fold<int>(0, (sum, count) => sum + count);
     return SizedBox(
       width: 232,
       child: Column(
@@ -3193,7 +3265,7 @@ class _ChatPollCardState extends State<_ChatPollCard> {
             Padding(
               padding: const EdgeInsets.only(bottom: 7),
               child: GestureDetector(
-                onTap: () => setState(() => _selected = i),
+                onTap: _isVoting ? null : () => _handleVote(i),
                 behavior: HitTestBehavior.opaque,
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -3203,7 +3275,9 @@ class _ChatPollCardState extends State<_ChatPollCard> {
                   decoration: BoxDecoration(
                     color: _selected == i
                         ? const Color(0xFF1E3A8A)
-                        : const Color(0xFF131C2E),
+                        : ((_votes[i] ?? 0) > 0
+                              ? const Color(0xFF16233A)
+                              : const Color(0xFF131C2E)),
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
                       color: _selected == i
@@ -3222,26 +3296,52 @@ class _ChatPollCardState extends State<_ChatPollCard> {
                           ),
                         ),
                       ),
-                      Icon(
-                        _selected == i
-                            ? Icons.check_circle_rounded
-                            : Icons.radio_button_unchecked_rounded,
-                        size: 17,
-                        color: _selected == i
-                            ? const Color(0xFF38BDF8)
-                            : const Color(0xFF64748B),
-                      ),
+                      if ((_votes[i] ?? 0) > 0) ...[
+                        Text(
+                          '${_votes[i]} suara',
+                          style: GoogleFonts.poppins(
+                            color: const Color(0xFF94A3B8),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (_isVoting && _votingIndex == i)
+                        const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Color(0xFF38BDF8),
+                          ),
+                        )
+                      else
+                        Icon(
+                          _selected == i
+                              ? Icons.check_circle_rounded
+                              : Icons.radio_button_unchecked_rounded,
+                          size: 17,
+                          color: _selected == i
+                              ? const Color(0xFF38BDF8)
+                              : const Color(0xFF64748B),
+                        ),
                     ],
                   ),
                 ),
               ),
             ),
           Text(
-            _selected >= 0
-                ? 'Pilihanmu tercatat di perangkat ini.'
-                : 'Ketuk salah satu opsi untuk memilih.',
+            _error ??
+                (_selected != null
+                    ? 'Pilihanmu tersimpan • $totalVotes suara'
+                    : (totalVotes > 0
+                          ? '$totalVotes suara'
+                          : 'Ketuk salah satu opsi untuk memilih.')),
             style: GoogleFonts.poppins(
-              color: const Color(0xFF64748B),
+              color: _error != null
+                  ? const Color(0xFFF87171)
+                  : const Color(0xFF64748B),
               fontSize: 10,
             ),
           ),

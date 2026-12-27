@@ -17,6 +17,8 @@ class ChatMessage {
   final String? fileSize;
   final String? duration;
   final MessageDeliveryStatus deliveryStatus;
+  Map<int, int> pollVotes;
+  int? pollVote;
 
   ChatMessage({
     required this.id,
@@ -29,7 +31,9 @@ class ChatMessage {
     this.fileSize,
     this.duration,
     this.deliveryStatus = MessageDeliveryStatus.sent,
-  });
+    Map<int, int>? pollVotes,
+    this.pollVote,
+  }) : pollVotes = pollVotes ?? {};
 }
 
 class ChatRoom {
