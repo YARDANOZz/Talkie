@@ -155,7 +155,7 @@ class MenfessStore extends ChangeNotifier {
       userEmail: user.email,
       authorName: isAnonymous
           ? 'Dikirim secara Anonim'
-          : 'Dikirim publik (${user.handle})',
+          : '${user.displayName} (${user.handle})',
       authorHandle: 'Baru saja • [$baseType]',
       authorAvatarUrl: isAnonymous ? null : user.rawAvatarUrl,
       timeAgo: 'Baru saja',

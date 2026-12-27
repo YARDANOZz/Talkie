@@ -738,12 +738,11 @@ class _laman_berandaState extends State<laman_beranda> {
                 ),
                 const SizedBox(width: 8),
 
-                buildPostMenuButton(context, post),
-
-                // Tag & Category Chip
+                // Menu & Tag/Category Chip
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
+                    buildPostMenuButton(context, post),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,

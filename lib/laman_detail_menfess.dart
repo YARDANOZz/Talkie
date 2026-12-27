@@ -1703,18 +1703,17 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
                 ),
               ),
 
-              buildPostMenuButton(
-                context,
-                post,
-                onDeleted: () {
-                  if (mounted) Navigator.of(context).pop();
-                },
-              ),
-
-              // Tag Chip & Category Badge
+              // Menu, Tag Chip & Category Badge
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
+                  buildPostMenuButton(
+                    context,
+                    post,
+                    onDeleted: () {
+                      if (mounted) Navigator.of(context).pop();
+                    },
+                  ),
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,

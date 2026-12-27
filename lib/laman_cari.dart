@@ -643,30 +643,34 @@ class _laman_cariState extends State<laman_cari> {
                   ),
                 ),
 
-                buildPostMenuButton(context, post),
-
-                // Tag Chip
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF161F30),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: const Color(0xFF26354D),
-                      width: 1,
+                // Menu & Tag Chip
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    buildPostMenuButton(context, post),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF161F30),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: const Color(0xFF26354D),
+                          width: 1,
+                        ),
+                      ),
+                      child: Text(
+                        post.tag,
+                        style: GoogleFonts.poppins(
+                          color: const Color(0xFF94A3B8),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
-                  ),
-                  child: Text(
-                    post.tag,
-                    style: GoogleFonts.poppins(
-                      color: const Color(0xFF94A3B8),
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                  ],
                 ),
               ],
             ),
