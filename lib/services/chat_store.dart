@@ -278,6 +278,7 @@ class ChatStore extends ChangeNotifier {
     String? fileName,
     String? fileSize,
     String? duration,
+    String? previewText,
   }) async {
     final chat = getChatById(chatId);
     if (chat == null) {
@@ -306,11 +307,22 @@ class ChatStore extends ChangeNotifier {
 
     String preview = text.trim();
     if (type == MessageType.image) {
-      preview = '📷 Foto';
+      preview = text.trim().isNotEmpty ? text.trim() : '📷 Foto';
+    } else if (type == MessageType.video) {
+      preview = text.trim().isNotEmpty ? text.trim() : '🎥 Video';
     } else if (type == MessageType.audio) {
-      preview = '🎵 Audio (${duration ?? "Musik"})';
+      preview = '🎵 Audio${duration != null && duration.trim().isNotEmpty ? ' (${duration.trim()})' : ''}';
     } else if (type == MessageType.file) {
       preview = '📄 Dokumen: ${fileName ?? "File"}';
+    } else if (type == MessageType.sticker) {
+      preview = 'Stiker';
+    } else if (type == MessageType.poll) {
+      preview = '📊 Poll';
+    } else if (type == MessageType.event) {
+      preview = '📅 Acara';
+    }
+    if (previewText != null && previewText.trim().isNotEmpty) {
+      preview = previewText.trim();
     }
     final lastMessage = preview.isNotEmpty ? preview : 'Pesan baru';
 

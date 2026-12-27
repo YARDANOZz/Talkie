@@ -291,6 +291,37 @@ class ChatMessageMutationResult {
       ChatMessageMutationResult._(success: false, errorMessage: message);
 }
 
+class ChatMediaUploadResult {
+  final bool success;
+  final String? mediaUrl;
+  final String? fileName;
+  final String? fileSize;
+  final String? errorMessage;
+
+  const ChatMediaUploadResult._({
+    required this.success,
+    this.mediaUrl,
+    this.fileName,
+    this.fileSize,
+    this.errorMessage,
+  });
+
+  factory ChatMediaUploadResult.success({
+    required String mediaUrl,
+    required String fileName,
+    required String fileSize,
+  }) =>
+      ChatMediaUploadResult._(
+        success: true,
+        mediaUrl: mediaUrl,
+        fileName: fileName,
+        fileSize: fileSize,
+      );
+
+  factory ChatMediaUploadResult.failure(String message) =>
+      ChatMediaUploadResult._(success: false, errorMessage: message);
+}
+
 class FollowResult {
   final bool isFollowing;
   final bool isFollower;
@@ -1356,6 +1387,118 @@ class DatabaseApiService {
     }
   }
 
+  Future<ChatMediaUploadResult> uploadChatMedia({
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    if (bytes.isEmpty) {
+      return ChatMediaUploadResult.failure('File tidak ditemukan.');
+    }
+    if (bytes.length > 20 * 1024 * 1024) {
+      return ChatMediaUploadResult.failure('Ukuran file maksimal 20 MB.');
+    }
+
+    final requestUid = _activeFirebaseUid();
+    if (Firebase.apps.isEmpty || requestUid == null) {
+      return ChatMediaUploadResult.failure(
+        'Sesi login tidak ditemukan. Silakan masuk kembali.',
+      );
+    }
+
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null || user.uid != requestUid) {
+        return ChatMediaUploadResult.failure(
+          'Sesi login tidak ditemukan. Silakan masuk kembali.',
+        );
+      }
+
+      final token = await user.getIdToken();
+      if (token == null || token.isEmpty) {
+        return ChatMediaUploadResult.failure(
+          'Gagal mendapatkan token autentikasi. Silakan masuk kembali.',
+        );
+      }
+
+      final request = http.MultipartRequest('POST', _uri('/chats/media'));
+      request.headers['Accept'] = 'application/json';
+      request.headers['Authorization'] = 'Bearer $token';
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          bytes,
+          filename: fileName,
+        ),
+      );
+
+      final streamedRes = await request
+          .send()
+          .timeout(const Duration(seconds: 45));
+      final res = await http.Response.fromStream(streamedRes);
+
+      if (!_isSessionCurrent(requestUid)) {
+        return ChatMediaUploadResult.failure(
+          'Sesi login berubah saat mengunggah media. Silakan coba lagi.',
+        );
+      }
+
+      Map<String, dynamic>? decoded;
+      try {
+        final parsed = jsonDecode(res.body);
+        if (parsed is Map<String, dynamic>) {
+          decoded = parsed;
+        }
+      } catch (_) {}
+
+      if (res.statusCode == 200 || res.statusCode == 201) {
+        final mediaUrl = (decoded?['media_url'] as String?)?.trim();
+        final uri = mediaUrl != null ? Uri.tryParse(mediaUrl) : null;
+        if (mediaUrl != null &&
+            uri != null &&
+            uri.scheme == 'https' &&
+            uri.host.isNotEmpty) {
+          return ChatMediaUploadResult.success(
+            mediaUrl: mediaUrl,
+            fileName: (decoded?['file_name'] as String?)?.trim().isNotEmpty == true
+                ? (decoded!['file_name'] as String).trim()
+                : fileName,
+            fileSize: (decoded?['file_size'] as String?)?.trim() ?? '',
+          );
+        }
+        return ChatMediaUploadResult.failure(
+          'Server tidak mengembalikan URL media yang valid.',
+        );
+      }
+
+      final serverMessage = (decoded?['message'] as String?)?.trim();
+      if (serverMessage != null && serverMessage.isNotEmpty) {
+        return ChatMediaUploadResult.failure(serverMessage);
+      }
+      if (res.statusCode == 413) {
+        return ChatMediaUploadResult.failure(
+          'Ukuran file terlalu besar. Maksimal 20 MB.',
+        );
+      }
+      if (res.statusCode == 422) {
+        return ChatMediaUploadResult.failure(
+          'File ditolak server. Periksa format dan ukuran file.',
+        );
+      }
+      return ChatMediaUploadResult.failure(
+        'Gagal mengunggah media (HTTP ${res.statusCode}).',
+      );
+    } on TimeoutException {
+      return ChatMediaUploadResult.failure(
+        'Unggah media terlalu lama. Periksa koneksi lalu coba lagi.',
+      );
+    } catch (e) {
+      debugPrint('Talkie DB uploadChatMedia error: ${e.runtimeType}');
+      return ChatMediaUploadResult.failure(
+        'Gagal mengunggah media. Periksa koneksi lalu coba lagi.',
+      );
+    }
+  }
+
   Future<ContentMutationResult> markChatAsRead(String chatId) async {
     try {
       final res = await http
@@ -1591,6 +1734,11 @@ class DatabaseApiService {
           (e) => e.name == typeStr,
           orElse: () => MessageType.text,
         );
+        final statusStr = msg['delivery_status'] as String? ?? 'sent';
+        final deliveryStatus = MessageDeliveryStatus.values.firstWhere(
+          (e) => e.name == statusStr,
+          orElse: () => MessageDeliveryStatus.sent,
+        );
         return ChatMessage(
           id: msg['id'] as String,
           isMe: msg['is_me'] as bool? ?? false,
@@ -1601,6 +1749,7 @@ class DatabaseApiService {
           fileName: msg['file_name'] as String?,
           fileSize: msg['file_size'] as String?,
           duration: msg['duration'] as String?,
+          deliveryStatus: deliveryStatus,
         );
       }).toList(),
     );

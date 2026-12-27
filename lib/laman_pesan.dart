@@ -1314,10 +1314,33 @@ class _laman_pesanState extends State<laman_pesan> {
   }
 
   // Individual Chat Item Tile
+  Widget _buildChatListStatusIcon(MessageDeliveryStatus status) {
+    switch (status) {
+      case MessageDeliveryStatus.read:
+        return const Icon(
+          Icons.done_all_rounded,
+          size: 14,
+          color: Color(0xFF38BDF8),
+        );
+      case MessageDeliveryStatus.delivered:
+        return const Icon(
+          Icons.done_all_rounded,
+          size: 14,
+          color: Color(0xFF9CA3AF),
+        );
+      case MessageDeliveryStatus.sent:
+        return const Icon(
+          Icons.done_rounded,
+          size: 14,
+          color: Color(0xFF9CA3AF),
+        );
+    }
+  }
+
   Widget _buildChatTile(ChatRoom chat) {
     final hasUnread = chat.unreadCount > 0;
     final hasTag = chat.tag.isNotEmpty;
-    final hasDoubleCheck = chat.messages.isNotEmpty && chat.messages.last.isMe;
+    final hasOutgoingStatus = chat.messages.isNotEmpty && chat.messages.last.isMe;
 
     return GestureDetector(
       onTap: () {
@@ -1458,12 +1481,8 @@ class _laman_pesanState extends State<laman_pesan> {
                   // Message preview + Unread Count
                   Row(
                     children: [
-                      if (hasDoubleCheck) ...[
-                        const Icon(
-                          Icons.done_all_rounded,
-                          size: 14,
-                          color: Color(0xFF38BDF8),
-                        ),
+                      if (hasOutgoingStatus) ...[
+                        _buildChatListStatusIcon(chat.messages.last.deliveryStatus),
                         const SizedBox(width: 4),
                       ],
                       Expanded(

@@ -26,6 +26,12 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Talkie membutuhkan kamera untuk mengambil foto dan video di chat.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Talkie membutuhkan mikrofon untuk merekam video dengan suara.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Talkie membutuhkan akses galeri untuk mengirim foto dan video.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

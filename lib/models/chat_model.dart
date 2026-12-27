@@ -2,7 +2,9 @@
 
 import 'package:flutter/material.dart';
 
-enum MessageType { text, image, audio, file }
+enum MessageType { text, image, video, audio, file, sticker, poll, event }
+
+enum MessageDeliveryStatus { sent, delivered, read }
 
 class ChatMessage {
   final String id;
@@ -14,6 +16,7 @@ class ChatMessage {
   final String? fileName;
   final String? fileSize;
   final String? duration;
+  final MessageDeliveryStatus deliveryStatus;
 
   ChatMessage({
     required this.id,
@@ -25,6 +28,7 @@ class ChatMessage {
     this.fileName,
     this.fileSize,
     this.duration,
+    this.deliveryStatus = MessageDeliveryStatus.sent,
   });
 }
 
