@@ -1,16 +1,23 @@
 // ignore_for_file: camel_case_types
 
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:talkie/laman_beranda.dart';
 import 'package:talkie/laman_detail_menfess.dart';
 import 'package:talkie/laman_pesan.dart';
 import 'package:talkie/laman_profil.dart';
+import 'package:talkie/laman_profil_user.dart';
 import 'package:talkie/models/menfess_model.dart';
+import 'package:talkie/services/database_api_service.dart';
 import 'package:talkie/services/menfess_store.dart';
+import 'package:talkie/services/user_session.dart';
+import 'package:talkie/widgets/content_actions.dart';
 import 'package:talkie/widgets/menfess_video_player.dart';
+import 'package:talkie/widgets/user_avatar.dart';
 
 class laman_cari extends StatefulWidget {
   final bool showBottomBar;
@@ -27,14 +34,48 @@ class laman_cari extends StatefulWidget {
 }
 
 class _laman_cariState extends State<laman_cari> {
+  Future<void> _handleToggleLike(String postId) async {
+    final result = await MenfessStore.instance.toggleLike(postId);
+    if (!mounted || result.success) return;
+    final message = result.errorMessage?.trim() ?? '';
+    if (message.contains('masih diproses')) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFFEF4444),
+        content: Text(
+          message.isNotEmpty ? message : 'Gagal memperbarui suka.',
+          style: GoogleFonts.poppins(color: Colors.white, fontSize: 12.5),
+        ),
+      ),
+    );
+  }
+
   final TextEditingController _searchController = TextEditingController();
   int _selectedCampusIndex = 0; // 0: Undip, 1: UGM, 2: UI, 3: ITB
   int _selectedNavIndex = 1; // Cari is active
+  List<TalkieRemoteUser> _users = [];
+  String _searchQuery = '';
 
   @override
   void initState() {
     super.initState();
     MenfessStore.instance.addListener(_onStoreChanged);
+    _searchController.addListener(() {
+      if (mounted) {
+        setState(() {
+          _searchQuery = _searchController.text.trim().toLowerCase();
+        });
+      }
+    });
+    unawaited(_loadUsers());
+  }
+
+  Future<void> _loadUsers() async {
+    final users = await DatabaseApiService.instance.fetchUsers(
+      excludeEmail: UserSession.instance.email,
+    );
+    if (!mounted) return;
+    setState(() => _users = users);
   }
 
   @override
@@ -48,33 +89,61 @@ class _laman_cariState extends State<laman_cari> {
     if (mounted) setState(() {});
   }
 
-  final List<Map<String, String>> _campusBases = [
-    {'title': 'Unimal (Malfess)', 'subtitle': '2.4k curhatan aktif'},
-    {'title': 'UGM (UGMfess)', 'subtitle': '3.1k curhatan aktif'},
-    {'title': 'UI (UIfess)', 'subtitle': '1.9k curhatan aktif'},
-    {'title': 'ITB (ITBfess)', 'subtitle': '1.5k curhatan aktif'},
-  ];
+  List<Map<String, String>> _buildCampusBases() {
+    final posts = MenfessStore.instance.posts;
+    int countMatching(String keyword) => posts
+        .where(
+          (p) =>
+              p.baseType.toLowerCase().contains(keyword) ||
+              p.authorHandle.toLowerCase().contains(keyword) ||
+              p.content.toLowerCase().contains(keyword),
+        )
+        .length;
 
-  final List<Map<String, String>> _trendingTopics = [
-    {
-      'category': 'Trending di Undip • Sambat',
-      'hashtag': '#PerpusLantai2',
-      'count': '842 posts',
-    },
-    {
-      'category': 'Trending Nasional • Akademik',
-      'hashtag': '#WarKRSan2026',
-      'count': '3.5k posts',
-    },
-    {
-      'category': 'Trending Lintas Kampus • Spotted',
-      'hashtag': '#SpottedKacamata',
-      'count': '2.1k posts',
-    },
-  ];
+    final unimalCount = countMatching('unimal') + countMatching('ikie');
+    final ugmCount = countMatching('ugm');
+    final uiCount = countMatching('ui');
+    final itbCount = countMatching('itb');
+
+    return [
+      {'title': 'Unimal (Malfess)', 'subtitle': '$unimalCount curhatan aktif'},
+      {'title': 'UGM (UGMfess)', 'subtitle': '$ugmCount curhatan aktif'},
+      {'title': 'UI (UIfess)', 'subtitle': '$uiCount curhatan aktif'},
+      {'title': 'ITB (ITBfess)', 'subtitle': '$itbCount curhatan aktif'},
+    ];
+  }
+
+  List<Map<String, String>> _buildTrendingTopics() {
+    final posts = MenfessStore.instance.posts;
+    if (posts.isEmpty) return [];
+
+    final Map<String, int> tagCounts = {};
+    final Map<String, String> tagCategory = {};
+    for (final post in posts) {
+      final tag = post.tag.trim();
+      if (tag.isEmpty) continue;
+      tagCounts[tag] = (tagCounts[tag] ?? 0) + 1;
+      tagCategory[tag] ??= post.category;
+    }
+
+    final sorted = tagCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    return sorted.take(5).map((entry) {
+      final cat = tagCategory[entry.key] ?? 'Umum';
+      return {
+        'category': 'Topik Aktif • $cat',
+        'hashtag': entry.key,
+        'count': '${entry.value} posts',
+      };
+    }).toList();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final campusBases = _buildCampusBases();
+    final trendingTopics = _buildTrendingTopics();
+
     return Scaffold(
       backgroundColor: const Color(0xFF080C14),
       body: SafeArea(
@@ -138,6 +207,41 @@ class _laman_cariState extends State<laman_cari> {
 
               const SizedBox(height: 24),
 
+              // ===== Section 0: Mahasiswa & Teman Talkie (TikTok-style) =====
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Pengguna & Teman',
+                      style: GoogleFonts.poppins(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: _loadUsers,
+                      child: Text(
+                        'Segarkan',
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF38BDF8),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              _buildDiscoverUsersSection(),
+
+              const SizedBox(height: 24),
+
               // ===== Section 1: Jelajahi Base Kampus =====
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -169,16 +273,16 @@ class _laman_cariState extends State<laman_cari> {
                         Expanded(
                           child: _buildCampusCard(
                             index: 0,
-                            title: _campusBases[0]['title']!,
-                            subtitle: _campusBases[0]['subtitle']!,
+                            title: campusBases[0]['title']!,
+                            subtitle: campusBases[0]['subtitle']!,
                           ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: _buildCampusCard(
                             index: 1,
-                            title: _campusBases[1]['title']!,
-                            subtitle: _campusBases[1]['subtitle']!,
+                            title: campusBases[1]['title']!,
+                            subtitle: campusBases[1]['subtitle']!,
                           ),
                         ),
                       ],
@@ -189,16 +293,16 @@ class _laman_cariState extends State<laman_cari> {
                         Expanded(
                           child: _buildCampusCard(
                             index: 2,
-                            title: _campusBases[2]['title']!,
-                            subtitle: _campusBases[2]['subtitle']!,
+                            title: campusBases[2]['title']!,
+                            subtitle: campusBases[2]['subtitle']!,
                           ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: _buildCampusCard(
                             index: 3,
-                            title: _campusBases[3]['title']!,
-                            subtitle: _campusBases[3]['subtitle']!,
+                            title: campusBases[3]['title']!,
+                            subtitle: campusBases[3]['subtitle']!,
                           ),
                         ),
                       ],
@@ -225,15 +329,39 @@ class _laman_cariState extends State<laman_cari> {
               const SizedBox(height: 14),
 
               // Trending Topics List
-              ListView.separated(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                itemCount: _trendingTopics.length,
-                separatorBuilder: (context, index) =>
-                    const SizedBox(height: 10),
-                itemBuilder: (context, index) {
-                  final topic = _trendingTopics[index];
+              if (trendingTopics.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F1523),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: const Color(0xFF1D283C),
+                        width: 1.2,
+                      ),
+                    ),
+                    child: Text(
+                      'Belum ada topik trending. Kirim menfess dengan #tagar agar muncul di sini.',
+                      style: GoogleFonts.poppins(
+                        fontSize: 12.5,
+                        color: const Color(0xFF64748B),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                ListView.separated(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  itemCount: trendingTopics.length,
+                  separatorBuilder: (context, index) =>
+                      const SizedBox(height: 10),
+                  itemBuilder: (context, index) {
+                    final topic = trendingTopics[index];
                   return Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
@@ -470,35 +598,21 @@ class _laman_cariState extends State<laman_cari> {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 // Avatar
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: post.isAnonymous
-                        ? const LinearGradient(
-                            colors: [Color(0xFF2563EB), Color(0xFF4F46E5)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          )
-                        : const LinearGradient(
-                            colors: [Color(0xFF2563EB), Color(0xFF38BDF8)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                  ),
-                  alignment: Alignment.center,
-                  child: post.isAnonymous
-                      ? const Icon(
-                          Icons.theater_comedy_rounded,
-                          size: 22,
-                          color: Colors.white,
-                        )
-                      : const Icon(
-                          Icons.person_rounded,
-                          size: 24,
-                          color: Colors.white,
-                        ),
+                UserAvatar(
+                  isAnonymous: post.isAnonymous,
+                  memoryBytes: post.isUserPost && !post.isAnonymous
+                      ? UserSession.instance.localAvatarBytes
+                      : null,
+                  avatarUrl: post.isUserPost && !post.isAnonymous
+                      ? (UserSession.instance.avatarUrl ?? post.authorAvatarUrl)
+                      : post.authorAvatarUrl,
+                  initials: post.isUserPost
+                      ? UserSession.instance.avatarInitials
+                      : (post.authorName.isNotEmpty
+                            ? post.authorName[0].toUpperCase()
+                            : 'T'),
+                  size: 42,
+                  fontSize: 15,
                 ),
 
                 const SizedBox(width: 12),
@@ -528,6 +642,8 @@ class _laman_cariState extends State<laman_cari> {
                     ],
                   ),
                 ),
+
+                buildPostMenuButton(context, post),
 
                 // Tag Chip
                 Container(
@@ -603,8 +719,9 @@ class _laman_cariState extends State<laman_cari> {
                         errorBuilder: (context, error, stackTrace) =>
                             const SizedBox.shrink(),
                       )
-                    : (post.imagePath!.startsWith('blob:') ||
-                          post.imagePath!.startsWith('http'))
+                    : (post.imagePath!.startsWith('https://') ||
+                          post.imagePath!.startsWith('http://') ||
+                          post.imagePath!.startsWith('blob:'))
                     ? Image.network(
                         post.imagePath!,
                         fit: BoxFit.cover,
@@ -613,6 +730,8 @@ class _laman_cariState extends State<laman_cari> {
                         errorBuilder: (context, error, stackTrace) =>
                             const SizedBox.shrink(),
                       )
+                    : kIsWeb
+                    ? const SizedBox.shrink()
                     : Image.file(
                         File(post.imagePath!),
                         fit: BoxFit.cover,
@@ -636,7 +755,7 @@ class _laman_cariState extends State<laman_cari> {
               children: [
                 // Like Button
                 GestureDetector(
-                  onTap: () => MenfessStore.instance.toggleLike(post.id),
+                  onTap: () => unawaited(_handleToggleLike(post.id)),
                   behavior: HitTestBehavior.opaque,
                   child: Row(
                     children: [
@@ -690,7 +809,7 @@ class _laman_cariState extends State<laman_cari> {
 
                 // Repost / sync icon
                 GestureDetector(
-                  onTap: () => MenfessStore.instance.toggleRepost(post.id),
+                  onTap: () => showRepostPrivacySheet(context, post),
                   behavior: HitTestBehavior.opaque,
                   child: Row(
                     children: [
@@ -819,6 +938,143 @@ class _laman_cariState extends State<laman_cari> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildDiscoverUsersSection() {
+    final filtered = _searchQuery.isEmpty
+        ? _users
+        : _users.where((u) {
+            return u.effectiveName.toLowerCase().contains(_searchQuery) ||
+                u.effectiveHandle.toLowerCase().contains(_searchQuery) ||
+                u.campusShortName.toLowerCase().contains(_searchQuery) ||
+                u.email.toLowerCase().contains(_searchQuery);
+          }).toList();
+
+    if (filtered.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F1523),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFF1D283C)),
+          ),
+          child: Text(
+            'Belum ada akun pengguna lain yang ditemukan.',
+            style: GoogleFonts.poppins(
+              fontSize: 12.5,
+              color: const Color(0xFF64748B),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      itemCount: filtered.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        final u = filtered[index];
+        final btnLabel = switch (u.followStatus) {
+          'friends' => 'Teman ✓',
+          'following' => 'Mengikuti',
+          'follow_back' => 'Ikuti Balik',
+          _ => 'Ikuti',
+        };
+        return GestureDetector(
+          onTap: () async {
+            await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => laman_profil_user(
+                  userEmail: u.email,
+                  initialUser: u,
+                ),
+              ),
+            );
+            if (mounted) unawaited(_loadUsers());
+          },
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0F1523),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFF1D283C)),
+            ),
+            child: Row(
+              children: [
+                UserAvatar(
+                  avatarUrl: u.avatarUrl,
+                  initials: u.initials,
+                  size: 44,
+                  fontSize: 14,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        u.effectiveName,
+                        style: GoogleFonts.poppins(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        '${u.effectiveHandle} • ${u.campusShortName}',
+                        style: GoogleFonts.poppins(
+                          color: const Color(0xFF64748B),
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () async {
+                    await DatabaseApiService.instance.toggleFollow(
+                      followerEmail: UserSession.instance.email,
+                      targetEmail: u.email,
+                    );
+                    if (mounted) unawaited(_loadUsers());
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: u.isFriend
+                          ? const Color(0xFF059669)
+                          : u.isFollowing
+                              ? const Color(0xFF1E293B)
+                              : const Color(0xFF2563EB),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      btnLabel,
+                      style: GoogleFonts.poppins(
+                        color: Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 

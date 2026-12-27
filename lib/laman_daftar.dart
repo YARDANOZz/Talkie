@@ -528,16 +528,24 @@ class _laman_daftarState extends State<laman_daftar> {
                                       }
 
                                       setState(() => _isLoading = true);
-                                      final error = await FirebaseAuthService
-                                          .instance
-                                          .registerWithCampusEmail(
-                                            email: usernameOrEmail,
-                                            password: password,
-                                            campus: _selectedCampus,
-                                            angkatan: _selectedAngkatan,
-                                          );
+                                      String? error;
+                                      try {
+                                        error = await FirebaseAuthService
+                                            .instance
+                                            .registerWithCampusEmail(
+                                              email: usernameOrEmail,
+                                              password: password,
+                                              campus: _selectedCampus,
+                                              angkatan: _selectedAngkatan,
+                                            );
+                                      } catch (e) {
+                                        error = 'Terjadi kesalahan: $e';
+                                      } finally {
+                                        if (mounted) {
+                                          setState(() => _isLoading = false);
+                                        }
+                                      }
                                       if (!mounted) return;
-                                      setState(() => _isLoading = false);
 
                                       if (error != null) {
                                         ScaffoldMessenger.of(context)
@@ -589,7 +597,13 @@ class _laman_daftarState extends State<laman_daftar> {
                                           ),
                                         );
 
-                                      if (Navigator.canPop(context)) {
+                                      if (FirebaseAuthService
+                                          .instance
+                                          .isFirebaseReady) {
+                                        Navigator.of(
+                                          context,
+                                        ).popUntil((route) => route.isFirst);
+                                      } else if (Navigator.canPop(context)) {
                                         Navigator.pop(context);
                                       } else {
                                         Navigator.pushReplacement(

@@ -1,16 +1,21 @@
 // ignore_for_file: camel_case_types
 
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:talkie/laman_beranda.dart';
 import 'package:talkie/laman_buat_menfess.dart';
 import 'package:talkie/laman_detail_menfess.dart';
 import 'package:talkie/laman_edit_profil.dart';
+import 'package:talkie/services/database_api_service.dart';
 import 'package:talkie/services/menfess_store.dart';
 import 'package:talkie/services/user_session.dart';
+import 'package:talkie/widgets/content_actions.dart';
 import 'package:talkie/widgets/menfess_video_player.dart';
+import 'package:talkie/widgets/user_avatar.dart';
 
 class laman_profil extends StatefulWidget {
   final bool showBottomBar;
@@ -31,6 +36,22 @@ class laman_profil extends StatefulWidget {
 }
 
 class _laman_profilState extends State<laman_profil> {
+  Future<void> _handleToggleLike(String postId) async {
+    final result = await MenfessStore.instance.toggleLike(postId);
+    if (!mounted || result.success) return;
+    final message = result.errorMessage?.trim() ?? '';
+    if (message.contains('masih diproses')) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFFEF4444),
+        content: Text(
+          message.isNotEmpty ? message : 'Gagal memperbarui suka.',
+          style: GoogleFonts.poppins(color: Colors.white, fontSize: 12.5),
+        ),
+      ),
+    );
+  }
+
   int _selectedSubTabIndex =
       0; // 0: Menfess Saya, 1: Postingan Ulang, 2: Balasan Saya
   int _selectedNavIndex = 3; // 3: Profil
@@ -40,6 +61,14 @@ class _laman_profilState extends State<laman_profil> {
     'Postingan Ulang',
     'Balasan Saya',
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(
+      DatabaseApiService.instance.fetchUserProfile(UserSession.instance.email),
+    );
+  }
 
   void _openBuatMenfess() {
     Navigator.of(context).push(
@@ -92,7 +121,7 @@ class _laman_profilState extends State<laman_profil> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: MenfessStore.instance,
+      animation: Listenable.merge([MenfessStore.instance, UserSession.instance]),
       builder: (context, _) {
         return Scaffold(
           backgroundColor: const Color(0xFF080C14),
@@ -124,22 +153,12 @@ class _laman_profilState extends State<laman_profil> {
                     child: Row(
                       children: [
                         // Avatar Circle
-                        Container(
-                          width: 62,
-                          height: 62,
-                          decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Color(0xFF38BDF8),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            'MC',
-                            style: GoogleFonts.poppins(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
+                        UserAvatar(
+                          memoryBytes: UserSession.instance.localAvatarBytes,
+                          avatarUrl: UserSession.instance.avatarUrl,
+                          initials: UserSession.instance.avatarInitials,
+                          size: 62,
+                          fontSize: 22,
                         ),
 
                         const SizedBox(width: 14),
@@ -149,19 +168,27 @@ class _laman_profilState extends State<laman_profil> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                'mindcast',
-                                style: GoogleFonts.poppins(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              Text(
-                                '@mindcast_id',
-                                style: GoogleFonts.poppins(
-                                  color: const Color(0xFF64748B),
-                                  fontSize: 12,
+                              AnimatedBuilder(
+                                animation: UserSession.instance,
+                                builder: (context, _) => Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      UserSession.instance.displayName,
+                                      style: GoogleFonts.poppins(
+                                        color: Colors.white,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    Text(
+                                      UserSession.instance.handle,
+                                      style: GoogleFonts.poppins(
+                                        color: const Color(0xFF64748B),
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                               const SizedBox(height: 4),
@@ -207,13 +234,14 @@ class _laman_profilState extends State<laman_profil> {
 
                         // Edit Profil Button
                         GestureDetector(
-                          onTap: () {
-                            Navigator.push(
+                          onTap: () async {
+                            await Navigator.push(
                               context,
                               MaterialPageRoute(
                                 builder: (context) => const laman_edit_profil(),
                               ),
                             );
+                            if (mounted) setState(() {});
                           },
                           behavior: HitTestBehavior.opaque,
                           child: Container(
@@ -243,9 +271,24 @@ class _laman_profilState extends State<laman_profil> {
                     ),
                   ),
 
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 12),
 
-                  // ===== Stats Container (28 Menfess | 1.4k Reaksi Suka) =====
+                  // ===== User Bio =====
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Text(
+                      UserSession.instance.bio,
+                      style: GoogleFonts.poppins(
+                        color: const Color(0xFF94A3B8),
+                        fontSize: 12.5,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // ===== Stats Container (Mengikuti | Pengikut | Teman | Menfess) =====
                   Container(
                     margin: const EdgeInsets.symmetric(horizontal: 20),
                     padding: const EdgeInsets.symmetric(vertical: 14),
@@ -263,10 +306,94 @@ class _laman_profilState extends State<laman_profil> {
                           child: Column(
                             children: [
                               Text(
+                                '${UserSession.instance.followingCount}',
+                                style: GoogleFonts.poppins(
+                                  color: Colors.white,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Mengikuti',
+                                style: GoogleFonts.poppins(
+                                  color: const Color(0xFF64748B),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          height: 30,
+                          width: 1,
+                          color: const Color(0xFF1D283C),
+                        ),
+                        Expanded(
+                          child: Column(
+                            children: [
+                              Text(
+                                '${UserSession.instance.followersCount}',
+                                style: GoogleFonts.poppins(
+                                  color: Colors.white,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Pengikut',
+                                style: GoogleFonts.poppins(
+                                  color: const Color(0xFF64748B),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          height: 30,
+                          width: 1,
+                          color: const Color(0xFF1D283C),
+                        ),
+                        Expanded(
+                          child: Column(
+                            children: [
+                              Text(
+                                '${UserSession.instance.friendsCount}',
+                                style: GoogleFonts.poppins(
+                                  color: Colors.white,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Teman',
+                                style: GoogleFonts.poppins(
+                                  color: const Color(0xFF64748B),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          height: 30,
+                          width: 1,
+                          color: const Color(0xFF1D283C),
+                        ),
+                        Expanded(
+                          child: Column(
+                            children: [
+                              Text(
                                 '${MenfessStore.instance.userPosts.length}',
                                 style: GoogleFonts.poppins(
                                   color: Colors.white,
-                                  fontSize: 18,
+                                  fontSize: 17,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
@@ -275,35 +402,7 @@ class _laman_profilState extends State<laman_profil> {
                                 'Menfess',
                                 style: GoogleFonts.poppins(
                                   color: const Color(0xFF64748B),
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Container(
-                          height: 32,
-                          width: 1,
-                          color: const Color(0xFF1D283C),
-                        ),
-                        Expanded(
-                          child: Column(
-                            children: [
-                              Text(
-                                '${MenfessStore.instance.userPosts.fold<int>(0, (sum, p) => sum + p.likesCount)}',
-                                style: GoogleFonts.poppins(
-                                  color: Colors.white,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Reaksi Suka',
-                                style: GoogleFonts.poppins(
-                                  color: const Color(0xFF64748B),
-                                  fontSize: 11.5,
+                                  fontSize: 11,
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
@@ -410,7 +509,7 @@ class _laman_profilState extends State<laman_profil> {
                       color: Colors.white,
                     )
                   : Text(
-                      'MC',
+                      UserSession.instance.avatarInitials,
                       style: GoogleFonts.poppins(
                         color: Colors.white,
                         fontSize: 13,
@@ -509,7 +608,7 @@ class _laman_profilState extends State<laman_profil> {
                     )
                   : Text(
                       post.authorName.contains('@')
-                          ? 'MC'
+                          ? UserSession.instance.avatarInitials
                           : (post.authorName.isNotEmpty
                                 ? post.authorName[0].toUpperCase()
                                 : 'U'),
@@ -608,7 +707,7 @@ class _laman_profilState extends State<laman_profil> {
                     color: Colors.white,
                   )
                 : Text(
-                    'MC',
+                    UserSession.instance.avatarInitials,
                     style: GoogleFonts.poppins(
                       color: Colors.white,
                       fontSize: 13,
@@ -689,17 +788,36 @@ class _laman_profilState extends State<laman_profil> {
             // Header Row
             Row(
               children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: avatarColor,
-                    gradient: avatarGradient,
+                if (storePost != null && !storePost.isAnonymous)
+                  UserAvatar(
+                    memoryBytes: storePost.isUserPost
+                        ? UserSession.instance.localAvatarBytes
+                        : null,
+                    avatarUrl: storePost.isUserPost
+                        ? (UserSession.instance.avatarUrl ??
+                              storePost.authorAvatarUrl)
+                        : storePost.authorAvatarUrl,
+                    initials: storePost.isUserPost
+                        ? UserSession.instance.avatarInitials
+                        : (authorName.isNotEmpty
+                              ? authorName[0].toUpperCase()
+                              : 'U'),
+                    size: 40,
+                    fontSize: 13,
+                    backgroundColor: avatarColor ?? const Color(0xFF38BDF8),
+                  )
+                else
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: avatarColor,
+                      gradient: avatarGradient,
+                    ),
+                    alignment: Alignment.center,
+                    child: avatarChild,
                   ),
-                  alignment: Alignment.center,
-                  child: avatarChild,
-                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -721,9 +839,20 @@ class _laman_profilState extends State<laman_profil> {
                           color: const Color(0xFF64748B),
                         ),
                       ),
+                      if (isReposted)
+                        Text(
+                          'Repost • ${repostPrivacyLabel(storePost?.repostPrivacy)}',
+                          style: GoogleFonts.poppins(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFF10B981),
+                          ),
+                        ),
                     ],
                   ),
                 ),
+                if (storePost != null && storePost.isOwner)
+                  buildPostMenuButton(context, storePost),
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -797,8 +926,9 @@ class _laman_profilState extends State<laman_profil> {
                         errorBuilder: (context, error, stackTrace) =>
                             const SizedBox.shrink(),
                       )
-                    : (resolvedImagePath.startsWith('blob:') ||
-                          resolvedImagePath.startsWith('http'))
+                    : (resolvedImagePath.startsWith('https://') ||
+                          resolvedImagePath.startsWith('http://') ||
+                          resolvedImagePath.startsWith('blob:'))
                     ? Image.network(
                         resolvedImagePath,
                         width: double.infinity,
@@ -807,6 +937,8 @@ class _laman_profilState extends State<laman_profil> {
                         errorBuilder: (context, error, stackTrace) =>
                             const SizedBox.shrink(),
                       )
+                    : kIsWeb
+                    ? const SizedBox.shrink()
                     : Image.file(
                         File(resolvedImagePath),
                         width: double.infinity,
@@ -831,7 +963,7 @@ class _laman_profilState extends State<laman_profil> {
                 GestureDetector(
                   onTap: () {
                     if (postId != null) {
-                      MenfessStore.instance.toggleLike(postId);
+                      unawaited(_handleToggleLike(postId));
                     }
                   },
                   behavior: HitTestBehavior.opaque,
@@ -888,8 +1020,8 @@ class _laman_profilState extends State<laman_profil> {
                 const SizedBox(width: 18),
                 GestureDetector(
                   onTap: () {
-                    if (postId != null) {
-                      MenfessStore.instance.toggleRepost(postId);
+                    if (postId != null && storePost != null) {
+                      showRepostPrivacySheet(context, storePost);
                     }
                   },
                   behavior: HitTestBehavior.opaque,

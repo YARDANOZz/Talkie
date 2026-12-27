@@ -1,5 +1,6 @@
 // ignore_for_file: camel_case_types
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -7,23 +8,29 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:talkie/laman_profil_user.dart';
 import 'package:talkie/models/chat_model.dart';
 import 'package:talkie/services/chat_store.dart';
+import 'package:talkie/widgets/user_avatar.dart';
 
 class laman_isi_pesan extends StatefulWidget {
   final String? chatId;
+  final String? peerEmail;
   final String name;
   final String tag;
   final String status;
   final String avatarText;
+  final String? avatarUrl;
 
   const laman_isi_pesan({
     super.key,
     this.chatId,
-    this.name = 'Anonim #284',
-    this.tag = 'Teknik',
-    this.status = 'Aktif 5 menit lalu • Enkripsi Anonim',
-    this.avatarText = 'TS',
+    this.peerEmail,
+    this.name = 'Obrolan Baru',
+    this.tag = 'Curhat',
+    this.status = 'Aktif • Enkripsi Anonim',
+    this.avatarText = 'TK',
+    this.avatarUrl,
   });
 
   @override
@@ -31,9 +38,23 @@ class laman_isi_pesan extends StatefulWidget {
 }
 
 class _laman_isi_pesanState extends State<laman_isi_pesan> {
+  static const double _bottomFollowThreshold = 120;
+  static const Duration _autoScrollDuration = Duration(milliseconds: 240);
+
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   late String _activeChatId;
+  Timer? _roomPollTimer;
+
+  bool _hasLoadedInitialHistory = false;
+  bool _hasPositionedInitialScroll = false;
+  bool _isScrollFrameScheduled = false;
+  bool _pendingInitialJump = false;
+  bool _pendingFollowScroll = false;
+  bool _isAutoScrolling = false;
+  bool _followAfterAutoScroll = false;
+  bool _isSendingMessage = false;
+  String? _latestMessageId;
 
   @override
   void initState() {
@@ -41,52 +62,228 @@ class _laman_isi_pesanState extends State<laman_isi_pesan> {
     if (widget.chatId != null && widget.chatId!.isNotEmpty) {
       _activeChatId = widget.chatId!;
     } else {
-      // Cari chat berdasarkan nama atau ambil chat pertama
-      final existingChat = ChatStore.instance.chats.firstWhere(
+      final matching = ChatStore.instance.chats.where(
         (c) => c.name == widget.name,
-        orElse: () => ChatStore.instance.chats.isNotEmpty
-            ? ChatStore.instance.chats.first
-            : ChatStore.instance.createChat(
-                name: widget.name,
-                tag: widget.tag,
-                initialMessage: 'Halo! Salam kenal.',
-              ),
       );
-      _activeChatId = existingChat.id;
+      _activeChatId = matching.isNotEmpty ? matching.first.id : '';
     }
 
-    // Tandai pesan sudah dibaca
+    ChatStore.instance.addListener(_handleChatStoreChanged);
+
+    // Tandai pesan sudah dibaca & mulai sinkronisasi live pesan antar user
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ChatStore.instance.markAsRead(_activeChatId);
+      if (!mounted) return;
+      unawaited(_loadInitialHistory());
     });
+
+    if (_activeChatId.isNotEmpty) {
+      _roomPollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+        unawaited(ChatStore.instance.fetchChatRoom(_activeChatId));
+      });
+    }
   }
 
   @override
   void dispose() {
+    _roomPollTimer?.cancel();
+    ChatStore.instance.removeListener(_handleChatStoreChanged);
     _messageController.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _scrollToBottom() {
-    Future.delayed(const Duration(milliseconds: 100), () {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
-    });
+  Future<void> _loadInitialHistory() async {
+    if (_activeChatId.isEmpty) {
+      _hasLoadedInitialHistory = true;
+      _hasPositionedInitialScroll = true;
+      return;
+    }
+
+    await ChatStore.instance.fetchChatRoom(_activeChatId);
+    if (!mounted) return;
+    await ChatStore.instance.markAsRead(_activeChatId);
+    if (!mounted) return;
+
+    final chat = ChatStore.instance.getChatById(_activeChatId);
+    final messages = chat?.messages ?? const <ChatMessage>[];
+    _latestMessageId = messages.isEmpty ? null : messages.last.id;
+    _hasLoadedInitialHistory = true;
+    if (messages.isEmpty) {
+      _hasPositionedInitialScroll = true;
+      return;
+    }
+    _scheduleScroll(initialJump: true);
   }
 
-  void _sendMessage() {
+  void _handleChatStoreChanged() {
+    if (!mounted) return;
+    final chat = ChatStore.instance.getChatById(_activeChatId);
+    if (chat == null) return;
+    _handleMessagesForScroll(chat.messages);
+  }
+
+  void _handleMessagesForScroll(List<ChatMessage> messages) {
+    final newestId = messages.isEmpty ? null : messages.last.id;
+    if (!_hasLoadedInitialHistory) {
+      _latestMessageId = newestId;
+      return;
+    }
+    if (!_hasPositionedInitialScroll) {
+      _latestMessageId = newestId;
+      if (messages.isNotEmpty) {
+        _scheduleScroll(initialJump: true);
+      } else {
+        _hasPositionedInitialScroll = true;
+      }
+      return;
+    }
+
+    final hasNewMessage = newestId != null && newestId != _latestMessageId;
+    _latestMessageId = newestId;
+    if (hasNewMessage && (_isNearBottom() || _isAutoScrolling)) {
+      _scheduleScroll(followLatest: true);
+    }
+  }
+
+  bool _isNearBottom() {
+    if (!_scrollController.hasClients) return false;
+    final position = _scrollController.position;
+    if (!position.hasContentDimensions ||
+        !position.hasViewportDimension ||
+        !position.hasPixels) {
+      return false;
+    }
+    return position.maxScrollExtent - position.pixels <= _bottomFollowThreshold;
+  }
+
+  void _scheduleScroll({bool initialJump = false, bool followLatest = false}) {
+    if (!mounted) return;
+    if (initialJump) _pendingInitialJump = true;
+    if (followLatest) _pendingFollowScroll = true;
+    if (_isScrollFrameScheduled) return;
+
+    _isScrollFrameScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _isScrollFrameScheduled = false;
+      final runInitialJump = _pendingInitialJump;
+      final runFollowScroll = _pendingFollowScroll;
+      _pendingInitialJump = false;
+      _pendingFollowScroll = false;
+
+      if (!mounted || !_scrollController.hasClients) return;
+      if (runInitialJump) {
+        _jumpToLatest();
+      } else if (runFollowScroll) {
+        unawaited(_animateToLatest());
+      }
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _jumpToLatest() {
+    if (!mounted || !_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    if (!position.hasContentDimensions) return;
+    _scrollController.jumpTo(position.maxScrollExtent);
+    _hasPositionedInitialScroll = true;
+  }
+
+  Future<void> _animateToLatest() async {
+    if (_isAutoScrolling) {
+      _followAfterAutoScroll = true;
+      return;
+    }
+    _isAutoScrolling = true;
+    try {
+      do {
+        _followAfterAutoScroll = false;
+        if (!mounted || !_scrollController.hasClients) break;
+        final position = _scrollController.position;
+        if (!position.hasContentDimensions) break;
+        await _scrollController.animateTo(
+          position.maxScrollExtent,
+          duration: _autoScrollDuration,
+          curve: Curves.easeOut,
+        );
+      } while (_followAfterAutoScroll &&
+          mounted &&
+          _scrollController.hasClients);
+    } catch (e) {
+      debugPrint('Talkie chat auto-scroll skipped: $e');
+    } finally {
+      _isAutoScrolling = false;
+    }
+  }
+
+  void _scrollToBottom() {
+    _scheduleScroll(followLatest: true);
+  }
+
+  void _showChatError(String? message) {
+    if (!mounted) return;
+    final text = message?.trim() ?? '';
+    if (text.contains('masih diproses') || text.contains('masih dikirim')) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFFEF4444),
+        content: Text(
+          text.isNotEmpty
+              ? text
+              : 'Gagal mengirim pesan. Periksa koneksi lalu coba lagi.',
+          style: GoogleFonts.poppins(color: Colors.white, fontSize: 12.5),
+        ),
+      ),
+    );
+  }
+
+  Future<bool> _sendChatMessage(
+    String text, {
+    MessageType type = MessageType.text,
+    String? mediaPath,
+    String? fileName,
+    String? fileSize,
+    String? duration,
+  }) async {
+    if (_activeChatId.isEmpty) {
+      _showChatError('Obrolan belum siap.');
+      return false;
+    }
+    if (_isSendingMessage) return false;
+    _isSendingMessage = true;
+    try {
+      final result = await ChatStore.instance.sendMessage(
+        _activeChatId,
+        text,
+        type: type,
+        mediaPath: mediaPath,
+        fileName: fileName,
+        fileSize: fileSize,
+        duration: duration,
+      );
+      if (!mounted) return false;
+      if (!result.success) {
+        _showChatError(result.errorMessage);
+        return false;
+      }
+      _scrollToBottom();
+      return true;
+    } finally {
+      _isSendingMessage = false;
+    }
+  }
+
+  Future<void> _sendMessage() async {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
+    if (_isSendingMessage) return;
 
-    ChatStore.instance.sendMessage(_activeChatId, text);
-    _messageController.clear();
-    _scrollToBottom();
+    final sent = await _sendChatMessage(text);
+    if (!mounted) return;
+    if (sent && _messageController.text.trim() == text) {
+      _messageController.clear();
+    }
   }
 
   // ===== 1. KAMERA =====
@@ -231,13 +428,11 @@ class _laman_isi_pesanState extends State<laman_isi_pesan> {
                         Navigator.pop(ctx);
                         final latestPhoto = await _getLatestCameraRollPhoto();
                         if (latestPhoto != null) {
-                          ChatStore.instance.sendMessage(
-                            _activeChatId,
+                          await _sendChatMessage(
                             '',
                             type: MessageType.image,
                             mediaPath: latestPhoto.path,
                           );
-                          _scrollToBottom();
                         } else {
                           // Jika belum terdeteksi otomatis, buka explorer untuk memilih
                           const XTypeGroup typeGroup = XTypeGroup(
@@ -254,13 +449,11 @@ class _laman_isi_pesanState extends State<laman_isi_pesan> {
                             acceptedTypeGroups: [typeGroup],
                           );
                           if (file != null) {
-                            ChatStore.instance.sendMessage(
-                              _activeChatId,
+                            await _sendChatMessage(
                               '',
                               type: MessageType.image,
                               mediaPath: file.path,
                             );
-                            _scrollToBottom();
                           }
                         }
                       },
@@ -308,13 +501,11 @@ class _laman_isi_pesanState extends State<laman_isi_pesan> {
                           acceptedTypeGroups: [typeGroup],
                         );
                         if (file != null) {
-                          ChatStore.instance.sendMessage(
-                            _activeChatId,
+                          await _sendChatMessage(
                             '',
                             type: MessageType.image,
                             mediaPath: file.path,
                           );
-                          _scrollToBottom();
                         }
                       },
                     ),
@@ -336,13 +527,11 @@ class _laman_isi_pesanState extends State<laman_isi_pesan> {
         );
 
         if (photo != null) {
-          ChatStore.instance.sendMessage(
-            _activeChatId,
+          await _sendChatMessage(
             '',
             type: MessageType.image,
             mediaPath: photo.path,
           );
-          _scrollToBottom();
         }
       } catch (e) {
         debugPrint('Error kamera perangkat: $e');
@@ -382,15 +571,13 @@ class _laman_isi_pesanState extends State<laman_isi_pesan> {
       final sizeStr = fileBytes > 1024 * 1024
           ? '${(fileBytes / (1024 * 1024)).toStringAsFixed(1)} MB'
           : '${(fileBytes / 1024).toStringAsFixed(0)} KB';
-      ChatStore.instance.sendMessage(
-        _activeChatId,
+      await _sendChatMessage(
         file.name,
         type: MessageType.file,
         fileName: file.name,
         fileSize: sizeStr,
         mediaPath: file.path,
       );
-      _scrollToBottom();
     }
   }
 
@@ -729,123 +916,143 @@ class _laman_isi_pesanState extends State<laman_isi_pesan> {
 
                       const SizedBox(width: 4),
 
-                      // Avatar
-                      Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: const Color(0xFF1E3A8A),
-                              border: Border.all(
-                                color: const Color(0xFF2563EB),
-                                width: 1.5,
-                              ),
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              widget.avatarText,
-                              style: GoogleFonts.poppins(
-                                color: Colors.white,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          // Small megaphone badge
-                          Positioned(
-                            bottom: -2,
-                            right: -2,
-                            child: Container(
-                              width: 18,
-                              height: 18,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF2563EB),
-                                shape: BoxShape.circle,
-                              ),
-                              alignment: Alignment.center,
-                              child: const Icon(
-                                Icons.campaign_rounded,
-                                size: 11,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(width: 12),
-
-                      // Name, Tag & Status
+                      // Avatar & Profile Tap
                       Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Text(
-                                  widget.name,
-                                  style: GoogleFonts.poppins(
-                                    color: Colors.white,
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
+                        child: GestureDetector(
+                          onTap: () {
+                            final targetEmail =
+                                currentChat?.peerEmail ?? widget.peerEmail;
+                            if (targetEmail != null && targetEmail.isNotEmpty) {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => laman_profil_user(
+                                    userEmail: targetEmail,
                                   ),
                                 ),
-                                const SizedBox(width: 8),
-                                // Tag
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF162032),
-                                    borderRadius: BorderRadius.circular(6),
+                              );
+                            }
+                          },
+                          behavior: HitTestBehavior.opaque,
+                          child: Row(
+                            children: [
+                              Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  UserAvatar(
+                                    avatarUrl: currentChat?.avatarUrl ??
+                                        widget.avatarUrl,
+                                    initials: currentChat?.avatarText ??
+                                        widget.avatarText,
+                                    size: 44,
+                                    fontSize: 14,
+                                    backgroundColor:
+                                        currentChat?.avatarColor ??
+                                            const Color(0xFF1E3A8A),
                                     border: Border.all(
-                                      color: const Color(0xFF223048),
-                                      width: 1,
+                                      color: const Color(0xFF2563EB),
+                                      width: 1.5,
                                     ),
                                   ),
-                                  child: Text(
-                                    widget.tag,
-                                    style: GoogleFonts.poppins(
-                                      color: const Color(0xFF38BDF8),
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w600,
+                                  Positioned(
+                                    bottom: -2,
+                                    right: -2,
+                                    child: Container(
+                                      width: 18,
+                                      height: 18,
+                                      decoration: const BoxDecoration(
+                                        color: Color(0xFF2563EB),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: const Icon(
+                                        Icons.campaign_rounded,
+                                        size: 11,
+                                        color: Colors.white,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 2),
-                            Row(
-                              children: [
-                                Container(
-                                  width: 6,
-                                  height: 6,
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xFF10B981),
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    widget.status,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: GoogleFonts.poppins(
-                                      color: const Color(0xFF64748B),
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w400,
+                                ],
+                              ),
+
+                              const SizedBox(width: 12),
+
+                              // Name, Tag & Status
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            currentChat?.name ?? widget.name,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: GoogleFonts.poppins(
+                                              color: Colors.white,
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF162032),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                            border: Border.all(
+                                              color: const Color(0xFF223048),
+                                              width: 1,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            currentChat?.tag ?? widget.tag,
+                                            style: GoogleFonts.poppins(
+                                              color: const Color(0xFF38BDF8),
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ),
+                                    const SizedBox(height: 2),
+                                    Row(
+                                      children: [
+                                        Container(
+                                          width: 6,
+                                          height: 6,
+                                          decoration: const BoxDecoration(
+                                            color: Color(0xFF10B981),
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            currentChat?.status ??
+                                                widget.status,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: GoogleFonts.poppins(
+                                              color: const Color(0xFF64748B),
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w400,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            ),
-                          ],
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -941,16 +1148,18 @@ class _laman_isi_pesanState extends State<laman_isi_pesan> {
                     // Message Bubbles
                     if (messages.isEmpty)
                       Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 48),
-                        child: Center(
-                          child: Text(
-                            'Belum ada pesan dalam obrolan ini.\nKirim pesan pertama kamu sekarang!',
-                            textAlign: TextAlign.center,
-                            style: GoogleFonts.poppins(
-                              fontSize: 12.5,
-                              color: const Color(0xFF64748B),
+                        padding: const EdgeInsets.symmetric(vertical: 32),
+                        child: Column(
+                          children: [
+                            Text(
+                              'Belum ada pesan dalam obrolan ini.\nKetuk salah satu sapaan di bawah untuk memulai!',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.poppins(
+                                fontSize: 12.5,
+                                color: const Color(0xFF64748B),
+                              ),
                             ),
-                          ),
+                          ],
                         ),
                       ),
                     ...List.generate(messages.length, (index) {
@@ -1043,6 +1252,62 @@ class _laman_isi_pesanState extends State<laman_isi_pesan> {
                   ],
                 ),
               ),
+
+              // Quick TikTok-style Greeting Chips for new/early chats
+              if (messages.length <= 1)
+                Container(
+                  width: double.infinity,
+                  color: const Color(0xFF0A0F1A),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final greeting in const [
+                          '👋 Hai!',
+                          '👋 Salam kenal!',
+                          '☕ Lagi di kampus?',
+                          '💬 Boleh ngobrol?',
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: GestureDetector(
+                              onTap: () {
+                                if (_activeChatId.isNotEmpty) {
+                                  unawaited(_sendChatMessage(greeting));
+                                }
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF131D33),
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                    color: const Color(0xFF2563EB)
+                                        .withValues(alpha: 0.6),
+                                  ),
+                                ),
+                                child: Text(
+                                  greeting,
+                                  style: GoogleFonts.poppins(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
 
               // Bottom Input Bar
               Container(

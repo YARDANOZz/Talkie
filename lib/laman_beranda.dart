@@ -1,7 +1,9 @@
 // ignore_for_file: camel_case_types
 
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:talkie/laman_buat_menfess.dart';
@@ -10,9 +12,14 @@ import 'package:talkie/laman_detail_menfess.dart';
 import 'package:talkie/laman_notifikasi.dart';
 import 'package:talkie/laman_pesan.dart';
 import 'package:talkie/laman_profil.dart';
+import 'package:talkie/laman_profil_user.dart';
 import 'package:talkie/models/menfess_model.dart';
 import 'package:talkie/services/menfess_store.dart';
+import 'package:talkie/services/notification_service.dart';
+import 'package:talkie/services/user_session.dart';
+import 'package:talkie/widgets/content_actions.dart';
 import 'package:talkie/widgets/menfess_video_player.dart';
+import 'package:talkie/widgets/user_avatar.dart';
 
 class laman_beranda extends StatefulWidget {
   final int initialCategoryIndex;
@@ -29,6 +36,22 @@ class laman_beranda extends StatefulWidget {
 }
 
 class _laman_berandaState extends State<laman_beranda> {
+  Future<void> _handleToggleLike(String postId) async {
+    final result = await MenfessStore.instance.toggleLike(postId);
+    if (!mounted || result.success) return;
+    final message = result.errorMessage?.trim() ?? '';
+    if (message.contains('masih diproses')) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFFEF4444),
+        content: Text(
+          message.isNotEmpty ? message : 'Gagal memperbarui suka.',
+          style: GoogleFonts.poppins(color: Colors.white, fontSize: 12.5),
+        ),
+      ),
+    );
+  }
+
   late int _selectedCategoryIndex;
   int _selectedNavIndex = 0;
 
@@ -122,7 +145,7 @@ class _laman_berandaState extends State<laman_beranda> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: MenfessStore.instance,
+      animation: Listenable.merge([MenfessStore.instance, UserSession.instance]),
       builder: (context, _) {
         return Scaffold(
           backgroundColor: const Color(0xFF080C14),
@@ -184,36 +207,56 @@ class _laman_berandaState extends State<laman_beranda> {
                               ],
                             ),
 
-                            // ===== Notification Bell Icon with White Dot Badge =====
-                            GestureDetector(
-                              onTap: _openNotifikasi,
-                              behavior: HitTestBehavior.opaque,
-                              child: SizedBox(
-                                width: 36,
-                                height: 36,
-                                child: Stack(
-                                  alignment: Alignment.center,
-                                  children: [
-                                    const Icon(
-                                      Icons.notifications_none_rounded,
-                                      color: Colors.white,
-                                      size: 26,
-                                    ),
-                                    Positioned(
-                                      top: 5,
-                                      right: 5,
-                                      child: Container(
-                                        width: 7,
-                                        height: 7,
-                                        decoration: const BoxDecoration(
+                            // ===== Notification Bell Icon with Live Badge =====
+                            AnimatedBuilder(
+                              animation: NotificationService.instance,
+                              builder: (context, _) {
+                                final unread =
+                                    NotificationService.instance.unreadCount;
+                                return GestureDetector(
+                                  onTap: _openNotifikasi,
+                                  behavior: HitTestBehavior.opaque,
+                                  child: SizedBox(
+                                    width: 38,
+                                    height: 38,
+                                    child: Stack(
+                                      alignment: Alignment.center,
+                                      children: [
+                                        const Icon(
+                                          Icons.notifications_none_rounded,
                                           color: Colors.white,
-                                          shape: BoxShape.circle,
+                                          size: 26,
                                         ),
-                                      ),
+                                        if (unread > 0)
+                                          Positioned(
+                                            top: 4,
+                                            right: 3,
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 4.5,
+                                                    vertical: 1,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFEF4444),
+                                                borderRadius:
+                                                    BorderRadius.circular(10),
+                                              ),
+                                              child: Text(
+                                                unread > 99 ? '99+' : '$unread',
+                                                style: GoogleFonts.poppins(
+                                                  color: Colors.white,
+                                                  fontSize: 9,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                              ),
+                                  ),
+                                );
+                              },
                             ),
                           ],
                         ),
@@ -279,9 +322,15 @@ class _laman_berandaState extends State<laman_beranda> {
 
                       // ===== Posts Feed (Scrollable List per Category) =====
                       Expanded(
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 200),
-                          child: _buildFeedForSelectedCategory(),
+                        child: RefreshIndicator(
+                          color: const Color(0xFF38BDF8),
+                          backgroundColor: const Color(0xFF0F1523),
+                          onRefresh: () =>
+                              MenfessStore.instance.fetchFromServer(),
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 200),
+                            child: _buildFeedForSelectedCategory(),
+                          ),
                         ),
                       ),
                     ],
@@ -592,65 +641,104 @@ class _laman_berandaState extends State<laman_beranda> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                // Avatar
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: post.isAnonymous
-                        ? const LinearGradient(
-                            colors: [Color(0xFF2563EB), Color(0xFF4F46E5)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          )
+                Expanded(
+                  child: GestureDetector(
+                    onTap: (!post.isAnonymous &&
+                            post.userEmail != null &&
+                            post.userEmail!.isNotEmpty)
+                        ? () {
+                            if (post.userEmail!.toLowerCase() ==
+                                UserSession.instance.email.toLowerCase()) {
+                              setState(() => _selectedNavIndex = 3);
+                            } else {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => laman_profil_user(
+                                    userEmail: post.userEmail!,
+                                  ),
+                                ),
+                              );
+                            }
+                          }
                         : null,
-                    color: post.isAnonymous ? null : const Color(0xFF38BDF8),
-                  ),
-                  alignment: Alignment.center,
-                  child: post.isAnonymous
-                      ? const Icon(
-                          Icons.theater_comedy_rounded,
-                          size: 22,
-                          color: Colors.white,
-                        )
-                      : Text(
-                          'MC',
-                          style: GoogleFonts.poppins(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                    behavior: HitTestBehavior.opaque,
+                    child: Row(
+                      children: [
+                        UserAvatar(
+                          isAnonymous: post.isAnonymous,
+                          memoryBytes: post.isUserPost && !post.isAnonymous
+                              ? UserSession.instance.localAvatarBytes
+                              : null,
+                          avatarUrl: post.isUserPost && !post.isAnonymous
+                              ? (UserSession.instance.avatarUrl ??
+                                    post.authorAvatarUrl)
+                              : post.authorAvatarUrl,
+                          initials: post.isUserPost
+                              ? UserSession.instance.avatarInitials
+                              : (post.authorName.isNotEmpty
+                                    ? post.authorName[0].toUpperCase()
+                                    : 'T'),
+                          size: 44,
+                          fontSize: 16,
+                        ),
+
+                        const SizedBox(width: 12),
+
+                        // Name & Handle
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      post.authorName,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                  if (!post.isAnonymous &&
+                                      post.userEmail != null &&
+                                      post.userEmail!.toLowerCase() !=
+                                          UserSession.instance.email
+                                              .toLowerCase()) ...[
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Lihat Profil',
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: const Color(0xFF38BDF8),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                post.authorHandle,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 11.5,
+                                  color: const Color(0xFF64748B),
+                                  fontWeight: FontWeight.w400,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                ),
-
-                const SizedBox(width: 12),
-
-                // Name & Handle
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        post.authorName,
-                        style: GoogleFonts.poppins(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        post.authorHandle,
-                        style: GoogleFonts.poppins(
-                          fontSize: 11.5,
-                          color: const Color(0xFF64748B),
-                          fontWeight: FontWeight.w400,
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
+                const SizedBox(width: 8),
+
+                buildPostMenuButton(context, post),
 
                 // Tag & Category Chip
                 Column(
@@ -762,14 +850,17 @@ class _laman_berandaState extends State<laman_beranda> {
                         errorBuilder: (context, error, stackTrace) =>
                             const SizedBox.shrink(),
                       )
-                    : (post.imagePath!.startsWith('blob:') ||
-                          post.imagePath!.startsWith('http'))
+                    : (post.imagePath!.startsWith('https://') ||
+                          post.imagePath!.startsWith('http://') ||
+                          post.imagePath!.startsWith('blob:'))
                     ? Image.network(
                         post.imagePath!,
                         fit: BoxFit.contain,
                         errorBuilder: (context, error, stackTrace) =>
                             const SizedBox.shrink(),
                       )
+                    : kIsWeb
+                    ? const SizedBox.shrink()
                     : Image.file(
                         File(post.imagePath!),
                         fit: BoxFit.contain,
@@ -791,7 +882,7 @@ class _laman_berandaState extends State<laman_beranda> {
               children: [
                 // Like Button
                 GestureDetector(
-                  onTap: () => MenfessStore.instance.toggleLike(post.id),
+                  onTap: () => unawaited(_handleToggleLike(post.id)),
                   behavior: HitTestBehavior.opaque,
                   child: Row(
                     children: [
@@ -849,7 +940,7 @@ class _laman_berandaState extends State<laman_beranda> {
 
                 // Repost
                 GestureDetector(
-                  onTap: () => MenfessStore.instance.toggleRepost(post.id),
+                  onTap: () => showRepostPrivacySheet(context, post),
                   behavior: HitTestBehavior.opaque,
                   child: Row(
                     children: [

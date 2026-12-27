@@ -1,5 +1,6 @@
 // ignore_for_file: camel_case_types
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,9 +13,13 @@ import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:talkie/laman_profil_user.dart';
 import 'package:talkie/models/menfess_model.dart';
 import 'package:talkie/services/menfess_store.dart';
+import 'package:talkie/services/user_session.dart';
+import 'package:talkie/widgets/content_actions.dart';
 import 'package:talkie/widgets/menfess_video_player.dart';
+import 'package:talkie/widgets/user_avatar.dart';
 
 class laman_detail_menfess extends StatefulWidget {
   final String postId;
@@ -46,6 +51,75 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
 
   // Comment image attachment state
   String? _selectedCommentImagePath;
+  Timer? _postPollTimer;
+  bool _isLoadingPost = true;
+  bool _isSubmittingComment = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _isLoadingPost = MenfessStore.instance.getPostById(widget.postId) == null;
+    unawaited(_loadInitialPost());
+    _postPollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      unawaited(MenfessStore.instance.fetchSinglePost(widget.postId));
+    });
+  }
+
+  Future<void> _loadInitialPost() async {
+    await MenfessStore.instance.fetchSinglePost(widget.postId);
+    if (!mounted) return;
+    if (_isLoadingPost) {
+      setState(() => _isLoadingPost = false);
+    }
+  }
+
+  void _showMutationError(String? message) {
+    if (!mounted) return;
+    final text = message?.trim();
+    if (text != null && text.contains('masih diproses')) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFFEF4444),
+        content: Text(
+          text != null && text.isNotEmpty
+              ? text
+              : 'Permintaan gagal. Periksa koneksi lalu coba lagi.',
+          style: GoogleFonts.poppins(fontSize: 12.5, color: Colors.white),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleToggleLike(MenfessPost post) async {
+    final result = await MenfessStore.instance.toggleLike(post.id);
+    if (!result.success) _showMutationError(result.errorMessage);
+  }
+
+  Future<void> _handleToggleSave(MenfessPost post) async {
+    final result = await MenfessStore.instance.toggleSave(post.id);
+    if (!result.success) _showMutationError(result.errorMessage);
+  }
+
+  Future<void> _handleCommentLike(MenfessPost post, String commentId) async {
+    final result = await MenfessStore.instance.toggleCommentLike(
+      post.id,
+      commentId,
+    );
+    if (!result.success) _showMutationError(result.errorMessage);
+  }
+
+  Future<void> _handleReplyLike(
+    MenfessPost post,
+    String parentCommentId,
+    String replyId,
+  ) async {
+    final result = await MenfessStore.instance.toggleReplyLike(
+      post.id,
+      parentCommentId,
+      replyId,
+    );
+    if (!result.success) _showMutationError(result.errorMessage);
+  }
 
   static const List<Map<String, dynamic>> _emojiCategories = [
     {
@@ -394,6 +468,7 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
 
   @override
   void dispose() {
+    _postPollTimer?.cancel();
     _commentController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
@@ -497,46 +572,72 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
     }
   }
 
-  void _sendComment(MenfessPost post) {
+  Future<void> _sendComment(MenfessPost post) async {
+    if (_isSubmittingComment) return;
     final text = _commentController.text.trim();
     final imagePath = _selectedCommentImagePath;
     if (text.isEmpty && (imagePath == null || imagePath.isEmpty)) return;
 
-    if (_replyingToComment != null) {
-      MenfessStore.instance.addReply(
-        post.id,
-        _replyingToComment!.id,
-        text,
-        replyToUser: _replyingToAuthor,
-        imagePath: imagePath,
-      );
-      setState(() {
-        _replyingToComment = null;
-        _replyingToAuthor = null;
-        _showEmojiPicker = false;
-        _selectedCommentImagePath = null;
-      });
-    } else {
-      MenfessStore.instance.addComment(post.id, text, imagePath: imagePath);
-      setState(() {
-        _showEmojiPicker = false;
-        _selectedCommentImagePath = null;
-      });
-    }
-
-    _commentController.clear();
-    _focusNode.unfocus();
-
-    // Scroll to bottom after new comment
-    Future.delayed(const Duration(milliseconds: 250), () {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
+    final replyingTo = _replyingToComment;
+    final replyingAuthor = _replyingToAuthor;
+    _isSubmittingComment = true;
+    try {
+      final result = replyingTo != null
+          ? await MenfessStore.instance.addReply(
+              post.id,
+              replyingTo.id,
+              text,
+              replyToUser: replyingAuthor,
+              imagePath: imagePath,
+            )
+          : await MenfessStore.instance.addComment(
+              post.id,
+              text,
+              imagePath: imagePath,
+            );
+      if (!mounted) return;
+      if (!result.success) {
+        _showMutationError(result.errorMessage);
+        return;
       }
-    });
+
+      if (replyingTo != null &&
+          _replyingToComment?.id == replyingTo.id) {
+        setState(() {
+          _replyingToComment = null;
+          _replyingToAuthor = null;
+          _showEmojiPicker = false;
+          if (_selectedCommentImagePath == imagePath) {
+            _selectedCommentImagePath = null;
+          }
+        });
+      } else {
+        setState(() {
+          _showEmojiPicker = false;
+          if (_selectedCommentImagePath == imagePath) {
+            _selectedCommentImagePath = null;
+          }
+        });
+      }
+
+      if (_commentController.text.trim() == text) {
+        _commentController.clear();
+      }
+      _focusNode.unfocus();
+
+      // Scroll to bottom after new comment
+      Future.delayed(const Duration(milliseconds: 250), () {
+        if (_scrollController.hasClients) {
+          _scrollController.animateTo(
+            _scrollController.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    } finally {
+      _isSubmittingComment = false;
+    }
   }
 
   void _startReply(MenfessComment parentComment, {String? targetAuthor}) {
@@ -759,7 +860,7 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
           accuracy: LocationAccuracy.high,
         ),
       );
-      _submitLocationComment(post, pos.latitude, pos.longitude);
+      await _submitLocationComment(post, pos.latitude, pos.longitude);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -952,10 +1053,12 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
                           GestureDetector(
                             onTap: () {
                               Navigator.pop(ctx);
-                              _submitLocationComment(
-                                post,
-                                selectedPin!.latitude,
-                                selectedPin!.longitude,
+                              unawaited(
+                                _submitLocationComment(
+                                  post,
+                                  selectedPin!.latitude,
+                                  selectedPin!.longitude,
+                                ),
                               );
                             },
                             child: Container(
@@ -1181,40 +1284,59 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
     );
   }
 
-  void _submitLocationComment(MenfessPost post, double lat, double lng) {
+  Future<void> _submitLocationComment(
+    MenfessPost post,
+    double lat,
+    double lng,
+  ) async {
+    if (_isSubmittingComment) return;
     final latStr = lat.toStringAsFixed(6);
     final lngStr = lng.toStringAsFixed(6);
     final mapsUrl = 'https://maps.google.com/?q=$latStr,$lngStr';
     final locationText = '📍 Lokasi: $mapsUrl';
+    final replyingTo = _replyingToComment;
+    final replyingAuthor = _replyingToAuthor;
 
-    if (_replyingToComment != null) {
-      MenfessStore.instance.addReply(
-        post.id,
-        _replyingToComment!.id,
-        locationText,
-        replyToUser: _replyingToAuthor,
-      );
-      setState(() {
-        _replyingToComment = null;
-        _replyingToAuthor = null;
-        _showEmojiPicker = false;
-      });
-    } else {
-      MenfessStore.instance.addComment(post.id, locationText);
-      setState(() {
-        _showEmojiPicker = false;
-      });
-    }
-
-    Future.delayed(const Duration(milliseconds: 250), () {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
+    _isSubmittingComment = true;
+    try {
+      final result = replyingTo != null
+          ? await MenfessStore.instance.addReply(
+              post.id,
+              replyingTo.id,
+              locationText,
+              replyToUser: replyingAuthor,
+            )
+          : await MenfessStore.instance.addComment(post.id, locationText);
+      if (!mounted) return;
+      if (!result.success) {
+        _showMutationError(result.errorMessage);
+        return;
       }
-    });
+
+      if (replyingTo != null && _replyingToComment?.id == replyingTo.id) {
+        setState(() {
+          _replyingToComment = null;
+          _replyingToAuthor = null;
+          _showEmojiPicker = false;
+        });
+      } else {
+        setState(() {
+          _showEmojiPicker = false;
+        });
+      }
+
+      Future.delayed(const Duration(milliseconds: 250), () {
+        if (_scrollController.hasClients) {
+          _scrollController.animateTo(
+            _scrollController.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    } finally {
+      _isSubmittingComment = false;
+    }
   }
 
   void _toggleEmojiPicker() {
@@ -1285,18 +1407,18 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
       child: AnimatedBuilder(
         animation: MenfessStore.instance,
         builder: (context, _) {
-          final post =
-              MenfessStore.instance.getPostById(widget.postId) ??
-              (MenfessStore.instance.posts.isNotEmpty
-                  ? MenfessStore.instance.posts.first
-                  : null);
+          final post = MenfessStore.instance.getPostById(widget.postId);
 
           if (post == null) {
             return Scaffold(
               backgroundColor: const Color(0xFF080C14),
               body: SafeArea(
                 child: Center(
-                  child: Column(
+                  child: _isLoadingPost
+                      ? const CircularProgressIndicator(
+                          color: Color(0xFF38BDF8),
+                        )
+                      : Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Container(
@@ -1510,56 +1632,83 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
           // Header Row: Avatar, Username, Subtitle, Tag Badge
           Row(
             children: [
-              // Avatar
-              Container(
-                width: 44,
-                height: 44,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Color(0xFF1E3A8A),
-                ),
-                alignment: Alignment.center,
-                child: post.isAnonymous
-                    ? const Icon(
-                        Icons.android_rounded,
-                        color: Color(0xFF60A5FA),
-                        size: 24,
-                      )
-                    : Text(
-                        'MC',
-                        style: GoogleFonts.poppins(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 16,
+              Expanded(
+                child: GestureDetector(
+                  onTap: (!post.isAnonymous &&
+                          post.userEmail != null &&
+                          post.userEmail!.isNotEmpty &&
+                          post.userEmail!.toLowerCase() !=
+                              UserSession.instance.email.toLowerCase())
+                      ? () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => laman_profil_user(
+                                userEmail: post.userEmail!,
+                              ),
+                            ),
+                          );
+                        }
+                      : null,
+                  behavior: HitTestBehavior.opaque,
+                  child: Row(
+                    children: [
+                      UserAvatar(
+                        isAnonymous: post.isAnonymous,
+                        memoryBytes: post.isUserPost && !post.isAnonymous
+                            ? UserSession.instance.localAvatarBytes
+                            : null,
+                        avatarUrl: post.isUserPost && !post.isAnonymous
+                            ? (UserSession.instance.avatarUrl ??
+                                  post.authorAvatarUrl)
+                            : post.authorAvatarUrl,
+                        initials: post.isUserPost
+                            ? UserSession.instance.avatarInitials
+                            : (post.authorName.isNotEmpty
+                                  ? post.authorName[0].toUpperCase()
+                                  : 'T'),
+                        size: 44,
+                        fontSize: 16,
+                        backgroundColor: const Color(0xFF1E3A8A),
+                      ),
+
+                      const SizedBox(width: 12),
+
+                      // Title and Handle
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              post.authorName,
+                              style: GoogleFonts.poppins(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              post.authorHandle,
+                              style: GoogleFonts.poppins(
+                                fontSize: 11.5,
+                                color: const Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
+                    ],
+                  ),
+                ),
               ),
 
-              const SizedBox(width: 12),
-
-              // Title and Handle
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      post.authorName,
-                      style: GoogleFonts.poppins(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      post.authorHandle,
-                      style: GoogleFonts.poppins(
-                        fontSize: 11.5,
-                        color: const Color(0xFF64748B),
-                      ),
-                    ),
-                  ],
-                ),
+              buildPostMenuButton(
+                context,
+                post,
+                onDeleted: () {
+                  if (mounted) Navigator.of(context).pop();
+                },
               ),
 
               // Tag Chip & Category Badge
@@ -1663,8 +1812,9 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
                       errorBuilder: (context, error, stackTrace) =>
                           const SizedBox.shrink(),
                     )
-                  : (post.imagePath!.startsWith('blob:') ||
-                        post.imagePath!.startsWith('http'))
+                  : (post.imagePath!.startsWith('https://') ||
+                        post.imagePath!.startsWith('http://') ||
+                        post.imagePath!.startsWith('blob:'))
                   ? Image.network(
                       post.imagePath!,
                       fit: BoxFit.cover,
@@ -1673,6 +1823,8 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
                       errorBuilder: (context, error, stackTrace) =>
                           const SizedBox.shrink(),
                     )
+                  : kIsWeb
+                  ? const SizedBox.shrink()
                   : Image.file(
                       File(post.imagePath!),
                       fit: BoxFit.cover,
@@ -1696,7 +1848,7 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
             children: [
               // Like
               GestureDetector(
-                onTap: () => MenfessStore.instance.toggleLike(post.id),
+                onTap: () => unawaited(_handleToggleLike(post)),
                 behavior: HitTestBehavior.opaque,
                 child: Row(
                   children: [
@@ -1750,7 +1902,7 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
 
               // Repost Count
               GestureDetector(
-                onTap: () => MenfessStore.instance.toggleRepost(post.id),
+                onTap: () => showRepostPrivacySheet(context, post),
                 behavior: HitTestBehavior.opaque,
                 child: Row(
                   children: [
@@ -1780,7 +1932,7 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
 
               // Bookmark
               GestureDetector(
-                onTap: () => MenfessStore.instance.toggleSave(post.id),
+                onTap: () => unawaited(_handleToggleSave(post)),
                 behavior: HitTestBehavior.opaque,
                 child: Icon(
                   post.isSaved
@@ -1821,27 +1973,39 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // Avatar
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: comment.avatarBgColor,
+              GestureDetector(
+                onTap: (comment.userEmail != null &&
+                        comment.userEmail!.isNotEmpty &&
+                        comment.userEmail!.toLowerCase() !=
+                            UserSession.instance.email.toLowerCase())
+                    ? () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => laman_profil_user(
+                              userEmail: comment.userEmail!,
+                            ),
+                          ),
+                        );
+                      }
+                    : null,
+                child: UserAvatar(
+                  memoryBytes: comment.userEmail?.toLowerCase() ==
+                          UserSession.instance.email.toLowerCase()
+                      ? UserSession.instance.localAvatarBytes
+                      : null,
+                  avatarUrl: comment.userEmail?.toLowerCase() ==
+                          UserSession.instance.email.toLowerCase()
+                      ? (UserSession.instance.avatarUrl ?? comment.avatarUrl)
+                      : comment.avatarUrl,
+                  initials: comment.avatarInitials ??
+                      (comment.authorName.isNotEmpty
+                          ? comment.authorName[0].toUpperCase()
+                          : '?'),
+                  size: 36,
+                  fontSize: 12.5,
+                  backgroundColor: comment.avatarBgColor,
                 ),
-                alignment: Alignment.center,
-                child: comment.avatarIcon != null
-                    ? Icon(comment.avatarIcon, size: 18, color: Colors.white)
-                    : Text(
-                        comment.avatarInitials ??
-                            (comment.authorName.isNotEmpty
-                                ? comment.authorName[0].toUpperCase()
-                                : '?'),
-                        style: GoogleFonts.poppins(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
               ),
 
               const SizedBox(width: 12),
@@ -1854,20 +2018,34 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
                     // Name & Time
                     Row(
                       children: [
-                        Text(
-                          comment.authorName,
-                          style: GoogleFonts.poppins(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  comment.authorName,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                ' • ${comment.timeAgo}',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 11,
+                                  color: const Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        Text(
-                          ' • ${comment.timeAgo}',
-                          style: GoogleFonts.poppins(
-                            fontSize: 11,
-                            color: const Color(0xFF64748B),
-                          ),
+                        buildCommentMenuButton(
+                          context,
+                          postId: post.id,
+                          comment: comment,
                         ),
                       ],
                     ),
@@ -1908,9 +2086,8 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
 
                         // Like Button
                         GestureDetector(
-                          onTap: () => MenfessStore.instance.toggleCommentLike(
-                            post.id,
-                            comment.id,
+                          onTap: () => unawaited(
+                            _handleCommentLike(post, comment.id),
                           ),
                           behavior: HitTestBehavior.opaque,
                           child: Row(
@@ -2062,27 +2239,39 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Sub-avatar (smaller, 28x28)
-          Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: reply.avatarBgColor,
+          GestureDetector(
+            onTap: (reply.userEmail != null &&
+                    reply.userEmail!.isNotEmpty &&
+                    reply.userEmail!.toLowerCase() !=
+                        UserSession.instance.email.toLowerCase())
+                ? () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => laman_profil_user(
+                          userEmail: reply.userEmail!,
+                        ),
+                      ),
+                    );
+                  }
+                : null,
+            child: UserAvatar(
+              memoryBytes: reply.userEmail?.toLowerCase() ==
+                      UserSession.instance.email.toLowerCase()
+                  ? UserSession.instance.localAvatarBytes
+                  : null,
+              avatarUrl: reply.userEmail?.toLowerCase() ==
+                      UserSession.instance.email.toLowerCase()
+                  ? (UserSession.instance.avatarUrl ?? reply.avatarUrl)
+                  : reply.avatarUrl,
+              initials: reply.avatarInitials ??
+                  (reply.authorName.isNotEmpty
+                      ? reply.authorName[0].toUpperCase()
+                      : '?'),
+              size: 28,
+              fontSize: 10.5,
+              backgroundColor: reply.avatarBgColor,
             ),
-            alignment: Alignment.center,
-            child: reply.avatarIcon != null
-                ? Icon(reply.avatarIcon, size: 14, color: Colors.white)
-                : Text(
-                    reply.avatarInitials ??
-                        (reply.authorName.isNotEmpty
-                            ? reply.authorName[0].toUpperCase()
-                            : '?'),
-                    style: GoogleFonts.poppins(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
-                  ),
           ),
 
           const SizedBox(width: 10),
@@ -2095,20 +2284,34 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
                 // Name & Time
                 Row(
                   children: [
-                    Text(
-                      reply.authorName,
-                      style: GoogleFonts.poppins(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              reply.authorName,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.poppins(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            ' • ${reply.timeAgo}',
+                            style: GoogleFonts.poppins(
+                              fontSize: 10.5,
+                              color: const Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    Text(
-                      ' • ${reply.timeAgo}',
-                      style: GoogleFonts.poppins(
-                        fontSize: 10.5,
-                        color: const Color(0xFF64748B),
-                      ),
+                    buildCommentMenuButton(
+                      context,
+                      postId: post.id,
+                      comment: reply,
                     ),
                   ],
                 ),
@@ -2170,10 +2373,8 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
 
                     // Like Button
                     GestureDetector(
-                      onTap: () => MenfessStore.instance.toggleReplyLike(
-                        post.id,
-                        parentComment.id,
-                        reply.id,
+                      onTap: () => unawaited(
+                        _handleReplyLike(post, parentComment.id, reply.id),
                       ),
                       behavior: HitTestBehavior.opaque,
                       child: Row(
@@ -2570,12 +2771,17 @@ class _laman_detail_menfessState extends State<laman_detail_menfess> {
         errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
       );
     }
-    if (kIsWeb || path.startsWith('blob:') || path.startsWith('http')) {
+    if (path.startsWith('https://') ||
+        path.startsWith('http://') ||
+        path.startsWith('blob:')) {
       return Image.network(
         path,
         fit: fit,
         errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
       );
+    }
+    if (kIsWeb) {
+      return const SizedBox.shrink();
     }
     return Image.file(
       File(path),

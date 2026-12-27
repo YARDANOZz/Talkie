@@ -1,13 +1,17 @@
 // ignore_for_file: camel_case_types
 
-import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:talkie/services/database_api_service.dart';
 import 'package:talkie/services/menfess_store.dart';
+import 'package:talkie/services/user_session.dart';
+import 'package:talkie/widgets/image_editor.dart';
 import 'package:talkie/widgets/menfess_video_player.dart';
+import 'package:talkie/widgets/user_avatar.dart';
 
 class laman_buat_menfess extends StatefulWidget {
   const laman_buat_menfess({super.key});
@@ -22,10 +26,12 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
   String _selectedCategory =
       'Curhat'; // Strictly: 'Curhat', 'Confess', 'Keluh Kesah'
   bool _allowComments = true;
-  String? _selectedImagePath;
+  Uint8List? _selectedImageBytes;
+  String? _selectedImageFileName;
   String? _selectedImageExtension;
   String? _selectedVideoPath;
   String? _selectedVideoExtension;
+  bool _isSubmitting = false;
 
   final TextEditingController _contentController = TextEditingController();
   final TextEditingController _targetController = TextEditingController();
@@ -148,25 +154,15 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
                 const Divider(color: Color(0xFF1E293B)),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Color(0xFF38BDF8),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      'MC',
-                      style: GoogleFonts.poppins(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
+                  leading: UserAvatar(
+                    memoryBytes: UserSession.instance.localAvatarBytes,
+                    avatarUrl: UserSession.instance.avatarUrl,
+                    initials: UserSession.instance.avatarInitials,
+                    size: 40,
+                    fontSize: 14,
                   ),
                   title: Text(
-                    'Kirim publik (@mindcast)',
+                    'Kirim publik (${UserSession.instance.handle})',
                     style: GoogleFonts.poppins(
                       color: Colors.white,
                       fontWeight: FontWeight.w600,
@@ -202,59 +198,99 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
   }
 
   Future<void> _pickImage() async {
+    if (_isSubmitting) return;
     try {
       final picker = ImagePicker();
       final XFile? image = await picker.pickImage(source: ImageSource.gallery);
+      if (image == null) return;
 
-      if (image != null) {
-        // Pada Web/Platform tertentu, image.path bisa berupa blob URL tanpa ekstensi,
-        // sedangkan nama file asli tersimpan di image.name.
-        String fileName = image.name.toLowerCase();
-        String ext = '';
-        if (fileName.contains('.')) {
-          ext = fileName.split('.').last.toLowerCase();
-        } else if (image.path.contains('.')) {
-          ext = image.path.split('.').last.toLowerCase();
-        }
-
-        final mime = image.mimeType?.toLowerCase() ?? '';
-
-        // Format yang diperbolehkan: png, jpg, jpeg, webp, gif, atau mime type image
-        final allowedExtensions = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'];
-        final isAllowed =
-            allowedExtensions.contains(ext) ||
-            mime.startsWith('image/') ||
-            (ext.isEmpty && (image.name.isNotEmpty || image.path.isNotEmpty));
-
-        if (!isAllowed) {
-          _showFormatErrorDialog();
-          return;
-        }
-
-        final displayExt = ext.isNotEmpty ? ext.toUpperCase() : 'JPG';
-
-        setState(() {
-          _selectedImagePath = image.path;
-          _selectedImageExtension = displayExt;
-          _selectedVideoPath = null;
-          _selectedVideoExtension = null;
-        });
+      // Pada Web/Platform tertentu, image.path bisa berupa blob URL tanpa ekstensi,
+      // sedangkan nama file asli tersimpan di image.name.
+      String fileName = image.name.toLowerCase();
+      String ext = '';
+      if (fileName.contains('.')) {
+        ext = fileName.split('.').last.toLowerCase();
+      } else if (image.path.contains('.')) {
+        ext = image.path.split('.').last.toLowerCase();
       }
+
+      final mime = image.mimeType?.toLowerCase() ?? '';
+
+      // Samakan dengan validasi backend: JPEG, PNG, atau WebP maksimal 5 MB.
+      const allowedExtensions = ['png', 'jpg', 'jpeg', 'webp'];
+      const allowedMimes = [
+        'image/jpeg',
+        'image/jpg',
+        'image/png',
+        'image/webp',
+      ];
+      final isAllowed =
+          allowedExtensions.contains(ext) ||
+          allowedMimes.contains(mime) ||
+          (ext.isEmpty &&
+              mime.isEmpty &&
+              (image.name.isNotEmpty || image.path.isNotEmpty));
+
+      if (!isAllowed) {
+        _showFormatErrorDialog();
+        return;
+      }
+
+      if (await image.length() > talkieMaxImageBytes) {
+        _showErrorSnackBar('Ukuran gambar maksimal 5 MB.');
+        return;
+      }
+
+      if (!mounted) return;
+      final EditedImage? edited;
+      try {
+        edited = await editImageWithCropper(
+          context: context,
+          sourcePath: image.path,
+          maxWidth: 2000,
+          maxHeight: 2000,
+          compressFormat: ImageCompressFormat.jpg,
+          outputExtension: 'jpg',
+          compressQuality: 88,
+          fileNamePrefix: 'menfess',
+        );
+      } catch (e) {
+        _showErrorSnackBar('Gagal mengedit gambar. Coba lagi.');
+        return;
+      }
+      if (edited == null || !mounted) return;
+
+      const editedAllowed = ['jpg', 'jpeg', 'png', 'webp'];
+      if (!editedAllowed.contains(edited.extension)) {
+        _showFormatErrorDialog();
+        return;
+      }
+      if (edited.bytes.isEmpty) {
+        _showErrorSnackBar('Hasil edit gambar kosong. Coba lagi.');
+        return;
+      }
+      if (edited.bytes.length > talkieMaxImageBytes) {
+        _showErrorSnackBar(
+          'Ukuran gambar hasil edit melebihi 5 MB. Coba crop lebih kecil.',
+        );
+        return;
+      }
+
+      setState(() {
+        _selectedImageBytes = edited!.bytes;
+        _selectedImageFileName = edited.fileName;
+        _selectedImageExtension = edited.extension.toUpperCase();
+        _selectedVideoPath = null;
+        _selectedVideoExtension = null;
+      });
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Gagal membuka galeri: $e',
-            style: GoogleFonts.poppins(fontSize: 12),
-          ),
-          backgroundColor: const Color(0xFFEF4444),
-        ),
-      );
+      _showErrorSnackBar('Gagal membuka galeri.');
     }
   }
 
   Future<void> _pickVideo() async {
+    if (_isSubmitting) return;
     try {
       final picker = ImagePicker();
       final XFile? video = await picker.pickVideo(source: ImageSource.gallery);
@@ -294,7 +330,8 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
         setState(() {
           _selectedVideoPath = video.path;
           _selectedVideoExtension = displayExt;
-          _selectedImagePath = null;
+          _selectedImageBytes = null;
+          _selectedImageFileName = null;
           _selectedImageExtension = null;
         });
       }
@@ -337,7 +374,7 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
           ),
         ),
         content: Text(
-          'Hanya file gambar dengan format .PNG dan .JPG yang diperbolehkan.',
+          'Hanya file gambar .PNG, .JPG, atau .WEBP maksimal 5 MB yang diperbolehkan.',
           textAlign: TextAlign.center,
           style: GoogleFonts.poppins(
             fontSize: 13,
@@ -368,23 +405,26 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
     );
   }
 
-  void _submitMenfess() {
+  void _showErrorSnackBar(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message, style: GoogleFonts.poppins(fontSize: 13)),
+        backgroundColor: const Color(0xFFEF4444),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+  }
+
+  Future<void> _submitMenfess() async {
+    if (_isSubmitting) return;
+
     final text = _contentController.text.trim();
-    if (text.isEmpty &&
-        _selectedImagePath == null &&
-        _selectedVideoPath == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Tulis uneg-uneg atau ceritamu terlebih dahulu ya!',
-            style: GoogleFonts.poppins(fontSize: 13),
-          ),
-          backgroundColor: const Color(0xFFEF4444),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
+    final imageBytes = _selectedImageBytes;
+    if (text.isEmpty && imageBytes == null && _selectedVideoPath == null) {
+      _showErrorSnackBar(
+        'Tulis uneg-uneg atau ceritamu terlebih dahulu ya!',
       );
       return;
     }
@@ -400,18 +440,66 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
       finalTag = '#$finalTag';
     }
 
-    // Add to shared Menfess store
-    MenfessStore.instance.addPost(
+    setState(() {
+      _isSubmitting = true;
+    });
+
+    String? uploadedImageUrl;
+    if (imageBytes != null) {
+      try {
+        final uploadResult = await DatabaseApiService.instance
+            .uploadMenfessImage(
+              imageBytes: imageBytes,
+              fileName: _selectedImageFileName,
+            );
+        if (!mounted) return;
+        if (!uploadResult.isSuccess) {
+          setState(() {
+            _isSubmitting = false;
+          });
+          _showErrorSnackBar(
+            uploadResult.errorMessage ?? 'Gagal mengunggah gambar.',
+          );
+          return;
+        }
+        uploadedImageUrl = uploadResult.imageUrl;
+      } catch (_) {
+        if (!mounted) return;
+        setState(() {
+          _isSubmitting = false;
+        });
+        _showErrorSnackBar(
+          'Gagal mengunggah gambar. Periksa koneksi lalu coba lagi.',
+        );
+        return;
+      }
+    }
+
+    if (!mounted) return;
+
+    // Publish to server first; only show success after server confirms.
+    final publishResult = await MenfessStore.instance.addPost(
       content: text,
       target: _targetController.text.trim(),
       tag: finalTag,
       category: _selectedCategory,
-      imagePath: _selectedImagePath,
+      imagePath: uploadedImageUrl,
       videoPath: _selectedVideoPath,
       baseType: baseType,
       isAnonymous: _isAnonymous,
       allowComments: _allowComments,
     );
+    if (!mounted) return;
+    if (!publishResult.success) {
+      setState(() {
+        _isSubmitting = false;
+      });
+      _showErrorSnackBar(
+        publishResult.errorMessage ??
+            'Gagal mempublikasikan menfess. Periksa koneksi lalu coba lagi.',
+      );
+      return;
+    }
 
     // Pop back down
     Navigator.of(context).pop(true);
@@ -623,7 +711,7 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
                             Text(
                               _isAnonymous
                                   ? 'Kirim sbg Anonim'
-                                  : 'Kirim publik (@mindcast)',
+                                  : 'Kirim publik (${UserSession.instance.handle})',
                               style: GoogleFonts.poppins(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w500,
@@ -695,11 +783,11 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
                                     onTap: _pickImage,
                                     behavior: HitTestBehavior.opaque,
                                     child: Icon(
-                                      _selectedImagePath != null
+                                      _selectedImageBytes != null
                                           ? Icons.image_rounded
                                           : Icons.image_outlined,
                                       size: 22,
-                                      color: _selectedImagePath != null
+                                      color: _selectedImageBytes != null
                                           ? const Color(0xFF38BDF8)
                                           : const Color(0xFF64748B),
                                     ),
@@ -770,7 +858,7 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
                           ),
 
                           // Image Attachment Preview
-                          if (_selectedImagePath != null) ...[
+                          if (_selectedImageBytes != null) ...[
                             const SizedBox(height: 14),
                             Stack(
                               children: [
@@ -787,66 +875,29 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
                                   ),
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(13),
-                                    child:
-                                        (kIsWeb ||
-                                            _selectedImagePath!.startsWith(
-                                              'blob:',
-                                            ) ||
-                                            _selectedImagePath!.startsWith(
-                                              'http',
-                                            ))
-                                        ? Image.network(
-                                            _selectedImagePath!,
-                                            fit: BoxFit.cover,
-                                            width: double.infinity,
-                                            height: 180,
-                                            errorBuilder:
-                                                (
-                                                  context,
-                                                  error,
-                                                  stackTrace,
-                                                ) => Container(
-                                                  color: const Color(
-                                                    0xFF1E293B,
-                                                  ),
-                                                  alignment: Alignment.center,
-                                                  child: Text(
-                                                    'Gagal memuat preview gambar',
-                                                    style: GoogleFonts.poppins(
-                                                      fontSize: 12,
-                                                      color: const Color(
-                                                        0xFF94A3B8,
-                                                      ),
+                                    child: Image.memory(
+                                      _selectedImageBytes!,
+                                      fit: BoxFit.cover,
+                                      width: double.infinity,
+                                      height: 180,
+                                      errorBuilder:
+                                          (context, error, stackTrace) =>
+                                              Container(
+                                                color: const Color(
+                                                  0xFF1E293B,
+                                                ),
+                                                alignment: Alignment.center,
+                                                child: Text(
+                                                  'Gagal memuat preview gambar',
+                                                  style: GoogleFonts.poppins(
+                                                    fontSize: 12,
+                                                    color: const Color(
+                                                      0xFF94A3B8,
                                                     ),
                                                   ),
                                                 ),
-                                          )
-                                        : Image.file(
-                                            File(_selectedImagePath!),
-                                            fit: BoxFit.cover,
-                                            width: double.infinity,
-                                            height: 180,
-                                            errorBuilder:
-                                                (
-                                                  context,
-                                                  error,
-                                                  stackTrace,
-                                                ) => Container(
-                                                  color: const Color(
-                                                    0xFF1E293B,
-                                                  ),
-                                                  alignment: Alignment.center,
-                                                  child: Text(
-                                                    'Gagal memuat preview gambar',
-                                                    style: GoogleFonts.poppins(
-                                                      fontSize: 12,
-                                                      color: const Color(
-                                                        0xFF94A3B8,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                          ),
+                                              ),
+                                    ),
                                   ),
                                 ),
                                 Positioned(
@@ -892,12 +943,15 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
                                   top: 8,
                                   right: 8,
                                   child: GestureDetector(
-                                    onTap: () {
-                                      setState(() {
-                                        _selectedImagePath = null;
-                                        _selectedImageExtension = null;
-                                      });
-                                    },
+                                    onTap: _isSubmitting
+                                        ? null
+                                        : () {
+                                            setState(() {
+                                              _selectedImageBytes = null;
+                                              _selectedImageFileName = null;
+                                              _selectedImageExtension = null;
+                                            });
+                                          },
                                     child: Container(
                                       padding: const EdgeInsets.all(6),
                                       decoration: BoxDecoration(
@@ -1320,33 +1374,65 @@ class _laman_buat_menfessState extends State<laman_buat_menfess> {
 
                     // ===== Button: Kirim Menfess =====
                     GestureDetector(
-                      onTap: _submitMenfess,
+                      onTap: _isSubmitting ? null : _submitMenfess,
                       behavior: HitTestBehavior.opaque,
                       child: Container(
                         width: double.infinity,
                         height: 52,
                         decoration: BoxDecoration(
-                          color: const Color(0xFF5BA2F4),
+                          color: _isSubmitting
+                              ? const Color(0xFF334155)
+                              : const Color(0xFF5BA2F4),
                           borderRadius: BorderRadius.circular(26),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF3B82F6)
-                                  .withValues(alpha: 0.35),
-                              blurRadius: 14,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
+                          boxShadow: _isSubmitting
+                              ? null
+                              : [
+                                  BoxShadow(
+                                    color: const Color(0xFF3B82F6)
+                                        .withValues(alpha: 0.35),
+                                    blurRadius: 14,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
                         ),
                         alignment: Alignment.center,
-                        child: Text(
-                          'Kirim Menfess',
-                          style: GoogleFonts.poppins(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                            letterSpacing: 0.3,
-                          ),
-                        ),
+                        child: _isSubmitting
+                            ? Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      valueColor:
+                                          AlwaysStoppedAnimation<Color>(
+                                            Colors.white,
+                                          ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    _selectedImageBytes != null
+                                        ? 'Mengunggah gambar...'
+                                        : 'Mengirim menfess...',
+                                    style: GoogleFonts.poppins(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Text(
+                                'Kirim Menfess',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
                       ),
                     ),
 

@@ -1,6 +1,10 @@
 // ignore_for_file: camel_case_types
 
+import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:talkie/services/api_config.dart';
+import 'package:talkie/services/database_api_service.dart';
 
 class CampusOption {
   final String shortName;
@@ -99,17 +103,72 @@ class UserSession extends ChangeNotifier {
     '26',
   ];
 
-  String _email = 'contoh.250121021@unimal.ac.id';
-  String _campusShortName = 'Unimal';
-  String _campusFullName = 'Universitas Malikussaleh';
-  String _angkatan = '25';
-  String _nimMasked = '250121***';
+  String _email = '';
+  String _campusShortName = '';
+  String _campusFullName = '';
+  String _angkatan = '';
+  String _nimMasked = '';
+  String? _firebaseUid;
+  String? _displayName;
+  String? _handle;
+  String? _bio;
+  String? _avatarUrl;
+  Uint8List? _localAvatarBytes;
+  int _followersCount = 0;
+  int _followingCount = 0;
+  int _friendsCount = 0;
 
   String get email => _email;
+  String? get firebaseUid => _firebaseUid;
   String get campusShortName => _campusShortName;
   String get campusFullName => _campusFullName;
   String get angkatan => _angkatan;
   String get nimMasked => _nimMasked;
+  String? get rawAvatarUrl => _avatarUrl;
+  String? get avatarUrl => ApiConfig.resolveMediaUrl(_avatarUrl);
+  Uint8List? get localAvatarBytes => _localAvatarBytes;
+  int get followersCount => _followersCount;
+  int get followingCount => _followingCount;
+  int get friendsCount => _friendsCount;
+
+  String get _defaultDisplayName {
+    final local = _email.split('@').first;
+    final clean = local.replaceAll(RegExp(r'\.?\d+'), '').trim();
+    if (clean.isNotEmpty) return clean;
+    return local.isNotEmpty ? local : 'Mahasiswa';
+  }
+
+  /// Nama tampilan user (dari edit profil atau default email kampus)
+  String get displayName =>
+      (_displayName != null && _displayName!.trim().isNotEmpty)
+          ? _displayName!.trim()
+          : _defaultDisplayName;
+
+  /// Handle publik dari user (selalu diawali @)
+  String get handle {
+    if (_handle != null && _handle!.trim().isNotEmpty) {
+      final clean = _handle!.trim();
+      return clean.startsWith('@') ? clean : '@$clean';
+    }
+    return '@$displayName';
+  }
+
+  /// Username tanpa @ untuk field input Edit Profil
+  String get usernameWithoutAt =>
+      handle.startsWith('@') ? handle.substring(1) : handle;
+
+  /// Bio / status mahasiswa
+  String get bio => (_bio != null && _bio!.trim().isNotEmpty)
+      ? _bio!.trim()
+      : '$roleLabel | Ruang aman curhat mahasiswa';
+
+  /// Inisial 2 huruf untuk avatar
+  String get avatarInitials {
+    final name = displayName.toUpperCase();
+    if (name.length >= 2) return name.substring(0, 2);
+    if (name.isNotEmpty) return name;
+    return 'TK';
+  }
 
   /// Label role yang ditampilkan di profil & badge, contoh: "Mahasiswa Unimal '25"
   String get roleLabel => "Mahasiswa $_campusShortName '$_angkatan";
@@ -206,7 +265,10 @@ class UserSession extends ChangeNotifier {
   }
 
   /// Login dengan email kampus, otomatis mengisi role asal kampus & angkatan
-  CampusEmailParseResult loginWithCampusEmail(String rawEmail) {
+  CampusEmailParseResult loginWithCampusEmail(
+    String rawEmail, {
+    bool syncToServer = true,
+  }) {
     final parsed = parseCampusEmail(rawEmail);
     if (!parsed.isValid) return parsed;
 
@@ -215,7 +277,18 @@ class UserSession extends ChangeNotifier {
     _campusFullName = parsed.fullName;
     _angkatan = parsed.angkatan;
     _nimMasked = parsed.nimMasked;
+    _displayName = null;
+    _handle = null;
+    _bio = null;
+    _avatarUrl = null;
+    _localAvatarBytes = null;
+    _followersCount = 0;
+    _followingCount = 0;
+    _friendsCount = 0;
     notifyListeners();
+    if (syncToServer) {
+      unawaited(syncToDatabase());
+    }
     return parsed;
   }
 
@@ -226,9 +299,21 @@ class UserSession extends ChangeNotifier {
     required String campusFullName,
     required String angkatan,
     String? nimMasked,
+    bool syncToServer = true,
   }) {
     if (email != null && email.trim().isNotEmpty) {
-      _email = email.trim().toLowerCase();
+      final cleanNew = email.trim().toLowerCase();
+      if (cleanNew != _email) {
+        _displayName = null;
+        _handle = null;
+        _bio = null;
+        _avatarUrl = null;
+        _localAvatarBytes = null;
+        _followersCount = 0;
+        _followingCount = 0;
+        _friendsCount = 0;
+      }
+      _email = cleanNew;
     }
     _campusShortName = campusShortName.trim();
     _campusFullName = campusFullName.trim();
@@ -237,5 +322,143 @@ class UserSession extends ChangeNotifier {
       _nimMasked = nimMasked.trim();
     }
     notifyListeners();
+    if (syncToServer) {
+      unawaited(syncToDatabase());
+    }
+  }
+
+  void bindFirebaseUid(String? uid) {
+    final clean = uid?.trim();
+    final next = (clean == null || clean.isEmpty) ? null : clean;
+    if (_firebaseUid == next) return;
+    _firebaseUid = next;
+    notifyListeners();
+  }
+
+  void clear() {
+    _email = '';
+    _campusShortName = '';
+    _campusFullName = '';
+    _angkatan = '';
+    _nimMasked = '';
+    _firebaseUid = null;
+    _displayName = null;
+    _handle = null;
+    _bio = null;
+    _avatarUrl = null;
+    _localAvatarBytes = null;
+    _followersCount = 0;
+    _followingCount = 0;
+    _friendsCount = 0;
+    notifyListeners();
+  }
+
+  void setLocalAvatarBytes(Uint8List? bytes) {
+    _localAvatarBytes = bytes;
+    notifyListeners();
+  }
+
+  void updateFollowCounts({
+    int? followersCount,
+    int? followingCount,
+    int? friendsCount,
+  }) {
+    if (followersCount != null) _followersCount = followersCount;
+    if (followingCount != null) _followingCount = followingCount;
+    if (friendsCount != null) _friendsCount = friendsCount;
+    notifyListeners();
+  }
+
+  /// Update profil lokal langsung dari Edit Profil
+  void updateProfileLocally({
+    required String displayName,
+    required String handle,
+    required String bio,
+    String? email,
+    String? avatarUrl,
+    Uint8List? localAvatarBytes,
+  }) {
+    final cleanHandle = handle.trim().replaceFirst(RegExp(r'^@+'), '');
+    _displayName = displayName.trim();
+    _handle = cleanHandle.isNotEmpty ? '@$cleanHandle' : null;
+    _bio = bio.trim();
+    if (email != null && email.trim().isNotEmpty) {
+      _email = email.trim().toLowerCase();
+    }
+    if (avatarUrl != null && avatarUrl.trim().isNotEmpty) {
+      _avatarUrl = avatarUrl.trim();
+    }
+    if (localAvatarBytes != null) {
+      _localAvatarBytes = localAvatarBytes;
+    }
+    notifyListeners();
+  }
+
+  /// Terapkan data user terbaru dari server Laravel MySQL
+  void applyRemoteUser(Map<String, dynamic> data) {
+    final remoteEmail = data['email'] as String?;
+    if (remoteEmail != null && remoteEmail.isNotEmpty) {
+      _email = remoteEmail.trim().toLowerCase();
+    }
+    final shortName = data['campus_short_name'] as String?;
+    if (shortName != null && shortName.isNotEmpty) {
+      _campusShortName = shortName;
+    }
+    final fullName = data['campus_full_name'] as String?;
+    if (fullName != null && fullName.isNotEmpty) {
+      _campusFullName = fullName;
+    }
+    final remoteAngkatan = data['angkatan'] as String?;
+    if (remoteAngkatan != null && remoteAngkatan.isNotEmpty) {
+      _angkatan = remoteAngkatan;
+    }
+    final remoteNim = data['nim_masked'] as String?;
+    if (remoteNim != null && remoteNim.isNotEmpty) {
+      _nimMasked = remoteNim;
+    }
+
+    final remoteName = data['display_name'] as String?;
+    if (remoteName != null && remoteName.trim().isNotEmpty) {
+      _displayName = remoteName.trim();
+    }
+    final remoteHandle = data['handle'] as String?;
+    if (remoteHandle != null && remoteHandle.trim().isNotEmpty) {
+      final clean = remoteHandle.trim();
+      _handle = clean.startsWith('@') ? clean : '@$clean';
+    }
+    final remoteBio = data['bio'] as String?;
+    if (remoteBio != null && remoteBio.trim().isNotEmpty) {
+      _bio = remoteBio.trim();
+    }
+    final remoteAvatar = data['avatar_url'] as String?;
+    if (remoteAvatar != null && remoteAvatar.trim().isNotEmpty) {
+      _avatarUrl = remoteAvatar.trim();
+    }
+    if (data['followers_count'] != null) {
+      _followersCount = (data['followers_count'] as num).toInt();
+    }
+    if (data['following_count'] != null) {
+      _followingCount = (data['following_count'] as num).toInt();
+    }
+    if (data['friends_count'] != null) {
+      _friendsCount = (data['friends_count'] as num).toInt();
+    }
+    notifyListeners();
+  }
+
+  Future<void> syncToDatabase({String? firebaseUid}) async {
+    await DatabaseApiService.instance.syncUser(
+      email: _email,
+      firebaseUid: firebaseUid,
+      handle: handle,
+      displayName: displayName,
+      bio: _bio,
+      avatarUrl: _avatarUrl,
+      campusShortName: _campusShortName,
+      campusFullName: _campusFullName,
+      angkatan: _angkatan,
+      nimMasked: _nimMasked,
+      roleLabel: roleLabel,
+    );
   }
 }

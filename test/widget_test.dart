@@ -1,153 +1,217 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:talkie/auth_gate.dart';
 import 'package:talkie/laman_daftar.dart';
+import 'package:talkie/laman_detail_menfess.dart';
 import 'package:talkie/laman_login.dart';
+import 'package:talkie/models/menfess_model.dart';
+import 'package:talkie/services/menfess_store.dart';
 import 'package:talkie/laman_lupa_sandi.dart';
-import 'package:talkie/laman_sandi_baru.dart';
-import 'package:talkie/laman_verif_sandi.dart';
+import 'package:talkie/laman_pengantar.dart';
+import 'package:talkie/services/firebase_auth_service.dart';
+import 'package:talkie/services/user_session.dart';
+
+void _usePhoneViewport(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1080, 2400);
+  tester.view.devicePixelRatio = 2.75;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
 
 void main() {
-  testWidgets('laman_daftar validation and success flow', (
+  TestWidgetsFlutterBinding.ensureInitialized();
+  GoogleFonts.config.allowRuntimeFetching = false;
+
+  setUp(() {
+    UserSession.instance.clear();
+    MenfessStore.instance.setPostsForTesting([]);
+  });
+
+  testWidgets('AuthGate menampilkan pengantar lalu membuka halaman login', (
     WidgetTester tester,
   ) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 2.75;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    _usePhoneViewport(tester);
 
-    await tester.pumpWidget(const MaterialApp(home: laman_login()));
-
-    // Go to laman_daftar
-    await tester.tap(find.textContaining('Daftar'));
-    await tester.pumpAndSettle();
-    expect(find.byType(laman_daftar), findsOneWidget);
-
-    // Click DAFTAR while fields are empty
-    await tester.tap(find.text('DAFTAR'));
-    await tester.pump();
-    expect(find.text('Kolom harus terisi!'), findsWidgets);
-    // Ensure still on laman_daftar
-    expect(find.byType(laman_daftar), findsOneWidget);
-
-    // Fill fields with mismatching passwords
-    final daftarFields = find.descendant(
-      of: find.byType(laman_daftar),
-      matching: find.byType(TextField),
-    );
-    await tester.enterText(daftarFields.at(0), 'user@example.com');
-    await tester.enterText(daftarFields.at(1), 'password123');
-    await tester.enterText(daftarFields.at(2), 'password456');
-
-    // Click DAFTAR with mismatching passwords
-    await tester.tap(find.text('DAFTAR'));
-    await tester.pump();
-    expect(find.text('Kata sandi harus sama!'), findsWidgets);
-    expect(find.byType(laman_daftar), findsOneWidget);
-    await tester.pump(const Duration(seconds: 3));
-
-    // Fix confirm password to match
-    await tester.enterText(daftarFields.at(2), 'password123');
-
-    // Click DAFTAR when fields are matching
-    await tester.tap(find.text('DAFTAR'));
+    await tester.pumpWidget(const MaterialApp(home: AuthGate()));
     await tester.pumpAndSettle();
 
-    // Returned to laman_login
+    expect(find.byType(laman_pengantar), findsOneWidget);
+    expect(find.text('MULAI'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('MULAI'));
+    await tester.tap(find.text('MULAI'));
+    await tester.pumpAndSettle();
+
     expect(find.byType(laman_login), findsOneWidget);
   });
 
-  testWidgets('forgot password complete flow (Gambar 1, 2, 3)', (
+  testWidgets('Detail menfess menampilkan postingan sesuai ID persis', (
     WidgetTester tester,
   ) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 2.75;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    _usePhoneViewport(tester);
+    MenfessStore.instance.setPostsForTesting([
+      MenfessPost(
+        id: 'post_a',
+        authorName: 'Anonim',
+        authorHandle: '@anonim',
+        timeAgo: 'Baru saja',
+        content: 'Konten A unik',
+        tag: '#Curhat',
+      ),
+    ]);
+
+    await tester.pumpWidget(
+      const MaterialApp(home: laman_detail_menfess(postId: 'post_a')),
+    );
+    await tester.pump();
+    expect(find.textContaining('Konten A unik'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('Detail menfess tidak menampilkan postingan lain jika ID hilang', (
+    WidgetTester tester,
+  ) async {
+    _usePhoneViewport(tester);
+    MenfessStore.instance.setPostsForTesting([
+      MenfessPost(
+        id: 'post_a',
+        authorName: 'Anonim',
+        authorHandle: '@anonim',
+        timeAgo: 'Baru saja',
+        content: 'Konten A unik',
+        tag: '#Curhat',
+      ),
+    ]);
+
+    await tester.pumpWidget(
+      const MaterialApp(home: laman_detail_menfess(postId: 'post_hilang')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('Konten A unik'), findsNothing);
+    expect(find.text('Postingan tidak ditemukan'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
+
+  testWidgets('Login kampus menolak domain non-kampus', (
+    WidgetTester tester,
+  ) async {
+    _usePhoneViewport(tester);
 
     await tester.pumpWidget(const MaterialApp(home: laman_login()));
+    final fields = find.descendant(
+      of: find.byType(laman_login),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.at(0), 'user@example.com');
+    await tester.enterText(fields.at(1), 'password123');
 
-    // 1. Click 'Lupa sandi?' in laman_login
-    await tester.tap(find.text('Lupa sandi?'));
-    await tester.pumpAndSettle();
-    expect(find.byType(laman_lupa_sandi), findsOneWidget);
+    await tester.ensureVisible(find.text('MASUK'));
+    await tester.tap(find.text('MASUK'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.textContaining('email kampus'), findsWidgets);
+    expect(find.byType(laman_login), findsOneWidget);
+    expect(UserSession.instance.email, isEmpty);
+  });
+
+  testWidgets('Login tanpa Firebase tidak memakai fallback lokal default', (
+    WidgetTester tester,
+  ) async {
+    _usePhoneViewport(tester);
+    expect(FirebaseAuthService.instance.isFirebaseReady, isFalse);
+
+    await tester.pumpWidget(const MaterialApp(home: laman_login()));
+    final fields = find.descendant(
+      of: find.byType(laman_login),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.at(0), 'contoh.250121021@unimal.ac.id');
+    await tester.enterText(fields.at(1), 'password123');
+
+    await tester.ensureVisible(find.text('MASUK'));
+    await tester.tap(find.text('MASUK'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.textContaining('Login lokal dinonaktifkan'), findsWidgets);
+    expect(find.byType(laman_login), findsOneWidget);
+    expect(UserSession.instance.email, isEmpty);
+  });
+
+  testWidgets('Daftar memvalidasi isian dan menolak fallback lokal default', (
+    WidgetTester tester,
+  ) async {
+    _usePhoneViewport(tester);
+
+    await tester.pumpWidget(const MaterialApp(home: laman_daftar()));
+
+    await tester.ensureVisible(find.text('DAFTAR'));
+    await tester.tap(find.text('DAFTAR'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Kolom harus terisi!'), findsWidgets);
+    expect(find.byType(laman_daftar), findsOneWidget);
+
+    final fields = find.descendant(
+      of: find.byType(laman_daftar),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.at(0), 'contoh.250121021@unimal.ac.id');
+    await tester.enterText(fields.at(1), 'password123');
+    await tester.enterText(fields.at(2), 'password456');
+
+    await tester.ensureVisible(find.text('DAFTAR'));
+    await tester.tap(find.text('DAFTAR'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Kata sandi harus sama!'), findsWidgets);
+    expect(find.byType(laman_daftar), findsOneWidget);
+
+    await tester.enterText(fields.at(2), 'password123');
+    await tester.ensureVisible(find.text('DAFTAR'));
+    await tester.tap(find.text('DAFTAR'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.textContaining('Pendaftaran lokal dinonaktifkan'), findsWidgets);
+    expect(find.byType(laman_daftar), findsOneWidget);
+    expect(UserSession.instance.email, isEmpty);
+  });
+
+  testWidgets('Lupa sandi memvalidasi email dan gagal aman tanpa Firebase', (
+    WidgetTester tester,
+  ) async {
+    _usePhoneViewport(tester);
+
+    await tester.pumpWidget(const MaterialApp(home: laman_lupa_sandi()));
     expect(find.text('Lupa Sandi'), findsOneWidget);
 
-    // 1b. Click KIRIM with empty email
-    await tester.tap(find.text('KIRIM'));
+    await tester.ensureVisible(find.text('KIRIM LINK RESET'));
+    await tester.tap(find.text('KIRIM LINK RESET'));
     await tester.pump();
-    expect(find.text('Kolom harus terisi!'), findsWidgets);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Kolom email harus terisi!'), findsWidgets);
     expect(find.byType(laman_lupa_sandi), findsOneWidget);
 
-    // 1c. Fill email specifically in laman_lupa_sandi and click KIRIM
-    final lupaSandiField = find.descendant(
+    final emailField = find.descendant(
       of: find.byType(laman_lupa_sandi),
       matching: find.byType(TextField),
     );
-    await tester.enterText(lupaSandiField.first, 'test@example.com');
-    await tester.tap(find.text('KIRIM'));
-    await tester.pumpAndSettle();
-
-    // 2. We are now on laman_verif_sandi
-    expect(find.byType(laman_verif_sandi), findsOneWidget);
-    expect(find.text('Verifikasi'), findsOneWidget);
-
-    // 2b. Click 'Kirim ulang'
-    final resendFinder = find.textContaining('Belum mendapatkan kode?');
-    await tester.ensureVisible(resendFinder);
-    await tester.tap(resendFinder);
+    await tester.enterText(emailField.first, 'contoh.250121021@unimal.ac.id');
+    await tester.ensureVisible(find.text('KIRIM LINK RESET'));
+    await tester.tap(find.text('KIRIM LINK RESET'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Kode sudah terkirim ke email anda'), findsWidgets);
+    await tester.pump(const Duration(milliseconds: 300));
 
-    // 2c. Click KIRIM with empty code
-    await tester.tap(find.text('KIRIM'));
-    await tester.pump();
-    expect(find.text('Kolom harus terisi!'), findsWidgets);
-    expect(find.byType(laman_verif_sandi), findsOneWidget);
-
-    // 2d. Fill code specifically in laman_verif_sandi and click KIRIM
-    final verifField = find.descendant(
-      of: find.byType(laman_verif_sandi),
-      matching: find.byType(TextField),
-    );
-    await tester.enterText(verifField.first, '1234');
-    await tester.tap(find.text('KIRIM'));
-    await tester.pumpAndSettle();
-
-    // 3. We are now on laman_sandi_baru
-    expect(find.byType(laman_sandi_baru), findsOneWidget);
-    expect(find.text('Sandi Baru'), findsWidgets);
-
-    final sandiBaruFields = find.descendant(
-      of: find.byType(laman_sandi_baru),
-      matching: find.byType(TextField),
-    );
-
-    // 3b. Click 'Atur Ulang Sandi' with empty fields
-    final submitBtn = find.text('Atur Ulang Sandi');
-    await tester.ensureVisible(submitBtn);
-    await tester.tap(submitBtn);
-    await tester.pump();
-    expect(find.text('Kolom harus terisi!'), findsWidgets);
-    await tester.pump(const Duration(seconds: 3));
-
-    // 3c. Fill fields with mismatching passwords in laman_sandi_baru
-    await tester.enterText(sandiBaruFields.at(0), 'passwordA');
-    await tester.enterText(sandiBaruFields.at(1), 'passwordB');
-    await tester.ensureVisible(submitBtn);
-    await tester.tap(submitBtn);
-    await tester.pump();
-    expect(find.text('Konfirmasi sandi tidak sesuai!'), findsWidgets);
-    await tester.pump(const Duration(seconds: 3));
-
-    // 3d. Fill matching passwords in laman_sandi_baru
-    await tester.enterText(sandiBaruFields.at(1), 'passwordA');
-    await tester.ensureVisible(submitBtn);
-    await tester.tap(submitBtn);
-    await tester.pumpAndSettle();
-
-    // Returned to laman_login
-    expect(find.byType(laman_login), findsOneWidget);
-    expect(find.text('MASUK'), findsOneWidget);
+    expect(find.textContaining('Firebase belum terhubung'), findsWidgets);
+    expect(find.text('Link Reset Sandi Terkirim!'), findsNothing);
+    expect(find.byType(laman_lupa_sandi), findsOneWidget);
   });
 }

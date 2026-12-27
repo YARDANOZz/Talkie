@@ -123,15 +123,23 @@ class _laman_pengantarState extends State<laman_pengantar> {
                           });
                           return;
                         }
+                        final firebaseReady =
+                            FirebaseAuthService.instance.isFirebaseReady;
                         Navigator.pop(ctx);
                         if (!mounted) return;
-                        Navigator.pushAndRemoveUntil(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const laman_beranda(),
-                          ),
-                          (route) => false,
-                        );
+                        if (firebaseReady) {
+                          Navigator.of(
+                            context,
+                          ).popUntil((route) => route.isFirst);
+                        } else {
+                          Navigator.pushAndRemoveUntil(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const laman_beranda(),
+                            ),
+                            (route) => false,
+                          );
+                        }
                       },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF587DBD),

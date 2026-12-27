@@ -4,7 +4,6 @@ import 'package:talkie/laman_daftar.dart';
 import 'package:talkie/laman_lupa_sandi.dart';
 import 'package:talkie/laman_beranda.dart';
 import 'package:talkie/services/firebase_auth_service.dart';
-import 'package:talkie/services/user_session.dart';
 
 class laman_login extends StatefulWidget {
   const laman_login({super.key});
@@ -19,6 +18,17 @@ class _laman_loginState extends State<laman_login> {
   bool _rememberMe = true;
   final bool _obscurePassword = true;
   bool _isLoading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (FirebaseAuthService.instance.hasActiveSession) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -164,15 +174,23 @@ class _laman_loginState extends State<laman_login> {
                           });
                           return;
                         }
+                        final firebaseReady =
+                            FirebaseAuthService.instance.isFirebaseReady;
                         Navigator.pop(ctx);
                         if (!mounted) return;
-                        Navigator.pushAndRemoveUntil(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const laman_beranda(),
-                          ),
-                          (route) => false,
-                        );
+                        if (firebaseReady) {
+                          Navigator.of(
+                            context,
+                          ).popUntil((route) => route.isFirst);
+                        } else {
+                          Navigator.pushAndRemoveUntil(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const laman_beranda(),
+                            ),
+                            (route) => false,
+                          );
+                        }
                       },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF587DBD),
@@ -454,14 +472,22 @@ class _laman_loginState extends State<laman_login> {
                                           _passwordController.text.trim();
 
                                       setState(() => _isLoading = true);
-                                      final error = await FirebaseAuthService
-                                          .instance
-                                          .signInWithCampusEmail(
-                                            email: email,
-                                            password: password,
-                                          );
+                                      String? error;
+                                      try {
+                                        error = await FirebaseAuthService
+                                            .instance
+                                            .signInWithCampusEmail(
+                                              email: email,
+                                              password: password,
+                                            );
+                                      } catch (e) {
+                                        error = 'Terjadi kesalahan: $e';
+                                      } finally {
+                                        if (mounted) {
+                                          setState(() => _isLoading = false);
+                                        }
+                                      }
                                       if (!mounted) return;
-                                      setState(() => _isLoading = false);
 
                                       if (error != null) {
                                         ScaffoldMessenger.of(context)
@@ -489,13 +515,22 @@ class _laman_loginState extends State<laman_login> {
                                         return;
                                       }
 
-                                      Navigator.push(
+                                      if (!FirebaseAuthService
+                                          .instance
+                                          .isFirebaseReady) {
+                                        Navigator.pushAndRemoveUntil(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) =>
+                                                const laman_beranda(),
+                                          ),
+                                          (route) => false,
+                                        );
+                                        return;
+                                      }
+                                      Navigator.of(
                                         context,
-                                        MaterialPageRoute(
-                                          builder: (context) =>
-                                              const laman_beranda(),
-                                        ),
-                                      );
+                                      ).popUntil((route) => route.isFirst);
                                     },
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFF587DBD),

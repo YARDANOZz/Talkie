@@ -1,8 +1,9 @@
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:talkie/auth_gate.dart';
 import 'package:talkie/firebase_options.dart';
-import 'package:talkie/laman_pengantar.dart';
-import 'package:talkie/services/firebase_auth_service.dart';
+import 'package:talkie/services/notification_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -11,7 +12,9 @@ Future<void> main() async {
   if (!options.apiKey.startsWith('ISI_')) {
     try {
       await Firebase.initializeApp(options: options);
-      await FirebaseAuthService.instance.restoreSession();
+      FirebaseMessaging.onBackgroundMessage(
+        talkieFirebaseMessagingBackgroundHandler,
+      );
     } catch (e) {
       debugPrint('Firebase initialization error: $e');
     }
@@ -29,9 +32,10 @@ class talkie extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
+    return MaterialApp(
       debugShowCheckedModeBanner: false,
-      home: laman_pengantar(),
+      scaffoldMessengerKey: NotificationService.messengerKey,
+      home: const AuthGate(),
     );
   }
 }

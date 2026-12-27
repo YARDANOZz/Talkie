@@ -1,12 +1,19 @@
 // ignore_for_file: camel_case_types
 
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_cropper/image_cropper.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:talkie/laman_keamanan_privasi.dart';
 import 'package:talkie/laman_login.dart';
 import 'package:talkie/laman_ubah_sandi.dart';
+import 'package:talkie/services/database_api_service.dart';
 import 'package:talkie/services/firebase_auth_service.dart';
 import 'package:talkie/services/user_session.dart';
+import 'package:talkie/widgets/image_editor.dart';
+import 'package:talkie/widgets/user_avatar.dart';
 
 class laman_edit_profil extends StatefulWidget {
   const laman_edit_profil({super.key});
@@ -16,19 +23,27 @@ class laman_edit_profil extends StatefulWidget {
 }
 
 class _laman_edit_profilState extends State<laman_edit_profil> {
-  final TextEditingController _nameController = TextEditingController(
-    text: 'mindcast',
-  );
-  final TextEditingController _usernameController = TextEditingController(
-    text: 'mindcast_id',
-  );
-  late final TextEditingController _bioController = TextEditingController(
-    text:
-        '${UserSession.instance.roleLabel} | Ruang aman curhat mahasiswa',
-  );
-  late final TextEditingController _emailController = TextEditingController(
-    text: UserSession.instance.email,
-  );
+  late final TextEditingController _nameController;
+  late final TextEditingController _usernameController;
+  late final TextEditingController _bioController;
+  late final TextEditingController _emailController;
+
+  Uint8List? _selectedAvatarBytes;
+  String _selectedAvatarExt = 'jpg';
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final session = UserSession.instance;
+    _nameController = TextEditingController(text: session.displayName);
+    _usernameController = TextEditingController(text: session.usernameWithoutAt);
+    _bioController = TextEditingController(text: session.bio);
+    _emailController = TextEditingController(text: session.email);
+    _bioController.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
 
   @override
   void dispose() {
@@ -37,6 +52,175 @@ class _laman_edit_profilState extends State<laman_edit_profil> {
     _bioController.dispose();
     _emailController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickProfilePhoto() async {
+    try {
+      final picker = ImagePicker();
+      final XFile? image = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 90,
+      );
+      if (image == null) return;
+
+      if (!mounted) return;
+      EditedImage? edited;
+      try {
+        edited = await editImageWithCropper(
+          context: context,
+          sourcePath: image.path,
+          maxWidth: 800,
+          maxHeight: 800,
+          compressFormat: ImageCompressFormat.jpg,
+          outputExtension: 'jpg',
+          compressQuality: 85,
+          fileNamePrefix: 'avatar',
+        );
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFFEF4444),
+            content: Text(
+              'Gagal mengedit foto. Coba lagi.',
+              style: GoogleFonts.poppins(color: Colors.white),
+            ),
+          ),
+        );
+        return;
+      }
+
+      if (edited == null) return;
+
+      final ext = edited.extension.trim().toLowerCase();
+      String? validationError;
+      if (!['jpg', 'jpeg', 'png', 'webp'].contains(ext)) {
+        validationError = 'Format foto profil harus JPEG, PNG, atau WebP.';
+      } else if (edited.bytes.isEmpty) {
+        validationError = 'Hasil edit foto kosong. Coba lagi.';
+      } else if (edited.bytes.length > talkieMaxImageBytes) {
+        validationError = 'Ukuran foto profil maksimal 5 MB.';
+      }
+      if (validationError != null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFFEF4444),
+            content: Text(
+              validationError,
+              style: GoogleFonts.poppins(color: Colors.white),
+            ),
+          ),
+        );
+        return;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _selectedAvatarBytes = edited!.bytes;
+        _selectedAvatarExt = ext == 'jpeg' ? 'jpg' : ext;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFEF4444),
+          content: Text(
+            'Gagal memilih foto: $e',
+            style: GoogleFonts.poppins(color: Colors.white),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _saveProfile() async {
+    final newName = _nameController.text.trim();
+    final newUsername = _usernameController.text
+        .trim()
+        .replaceFirst(RegExp(r'^@+'), '');
+    final newBio = _bioController.text.trim();
+
+    if (newName.isEmpty || newUsername.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFEF4444),
+          content: Text(
+            'Nama tampilan dan username tidak boleh kosong!',
+            style: GoogleFonts.poppins(color: Colors.white),
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isSaving = true);
+
+    final oldEmail = UserSession.instance.email;
+
+    if (_selectedAvatarBytes != null) {
+      final avatarError = await DatabaseApiService.instance.uploadAvatar(
+        email: oldEmail,
+        bytes: _selectedAvatarBytes!,
+        extension: _selectedAvatarExt,
+      );
+      if (avatarError != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFFEF4444),
+            content: Text(
+              avatarError,
+              style: GoogleFonts.poppins(color: Colors.white),
+            ),
+          ),
+        );
+        setState(() => _isSaving = false);
+        return;
+      }
+    }
+
+    final error = await DatabaseApiService.instance.updateProfile(
+      email: oldEmail,
+      displayName: newName,
+      handle: '@$newUsername',
+      bio: newBio,
+    );
+
+    if (!mounted) return;
+    if (error != null) {
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFEF4444),
+          content: Text(
+            error,
+            style: GoogleFonts.poppins(color: Colors.white),
+          ),
+        ),
+      );
+      return;
+    }
+
+    UserSession.instance.updateProfileLocally(
+      displayName: newName,
+      handle: '@$newUsername',
+      bio: newBio,
+      localAvatarBytes: _selectedAvatarBytes,
+    );
+
+    setState(() => _isSaving = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF10B981),
+        content: Text(
+          'Perubahan profil berhasil disimpan!',
+          style: GoogleFonts.poppins(color: Colors.white),
+        ),
+      ),
+    );
+    Navigator.pop(context, true);
   }
 
   @override
@@ -92,32 +276,53 @@ class _laman_edit_profilState extends State<laman_edit_profil> {
               Center(
                 child: Column(
                   children: [
-                    Container(
-                      width: 86,
-                      height: 86,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Color(0xFF38BDF8),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        'MC',
-                        style: GoogleFonts.poppins(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
+                    GestureDetector(
+                      onTap: _pickProfilePhoto,
+                      behavior: HitTestBehavior.opaque,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          UserAvatar(
+                            memoryBytes: _selectedAvatarBytes ??
+                                UserSession.instance.localAvatarBytes,
+                            avatarUrl: UserSession.instance.avatarUrl,
+                            initials: UserSession.instance.avatarInitials,
+                            size: 86,
+                            fontSize: 28,
+                          ),
+                          Positioned(
+                            bottom: 0,
+                            right: 0,
+                            child: Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF2563EB),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: const Color(0xFF080C14),
+                                  width: 2,
+                                ),
+                              ),
+                              child: const Icon(
+                                Icons.camera_alt_rounded,
+                                size: 14,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 10),
                     GestureDetector(
-                      onTap: () {},
+                      onTap: _pickProfilePhoto,
                       behavior: HitTestBehavior.opaque,
                       child: Text(
                         'Ubah Foto',
                         style: GoogleFonts.poppins(
-                          color: Colors.white,
-                          fontSize: 15,
+                          color: const Color(0xFF38BDF8),
+                          fontSize: 14.5,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -252,6 +457,7 @@ class _laman_edit_profilState extends State<laman_edit_profil> {
                 child: TextField(
                   controller: _bioController,
                   maxLines: 2,
+                  maxLength: 150,
                   style: GoogleFonts.poppins(
                     color: Colors.white,
                     fontSize: 13.5,
@@ -261,6 +467,7 @@ class _laman_edit_profilState extends State<laman_edit_profil> {
                     border: InputBorder.none,
                     isDense: true,
                     contentPadding: EdgeInsets.zero,
+                    counterText: '',
                   ),
                 ),
               ),
@@ -268,7 +475,7 @@ class _laman_edit_profilState extends State<laman_edit_profil> {
               Align(
                 alignment: Alignment.centerRight,
                 child: Text(
-                  '53/150 karakter',
+                  '${_bioController.text.length}/150 karakter',
                   style: GoogleFonts.poppins(
                     fontSize: 11,
                     color: const Color(0xFF64748B),
@@ -387,8 +594,10 @@ class _laman_edit_profilState extends State<laman_edit_profil> {
                     Expanded(
                       child: TextField(
                         controller: _emailController,
+                        readOnly: true,
+                        enableInteractiveSelection: false,
                         style: GoogleFonts.poppins(
-                          color: Colors.white,
+                          color: const Color(0xFF94A3B8),
                           fontSize: 13.5,
                         ),
                         decoration: const InputDecoration(
@@ -398,11 +607,19 @@ class _laman_edit_profilState extends State<laman_edit_profil> {
                       ),
                     ),
                     const Icon(
-                      Icons.mail_outline_rounded,
-                      size: 20,
+                      Icons.lock_outline_rounded,
+                      size: 18,
                       color: Color(0xFF64748B),
                     ),
                   ],
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Email akun terikat dengan Firebase Authentication dan tidak dapat diubah dari halaman ini.',
+                style: GoogleFonts.poppins(
+                  fontSize: 11,
+                  color: const Color(0xFF64748B),
                 ),
               ),
 
@@ -577,25 +794,23 @@ class _laman_edit_profilState extends State<laman_edit_profil> {
                 width: double.infinity,
                 height: 52,
                 child: ElevatedButton.icon(
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        backgroundColor: const Color(0xFF1E293B),
-                        content: Text(
-                          'Perubahan profil berhasil disimpan!',
-                          style: GoogleFonts.poppins(color: Colors.white),
+                  onPressed: _isSaving ? null : _saveProfile,
+                  icon: _isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.save_rounded,
+                          size: 20,
+                          color: Colors.white,
                         ),
-                      ),
-                    );
-                    Navigator.pop(context);
-                  },
-                  icon: const Icon(
-                    Icons.save_rounded,
-                    size: 20,
-                    color: Colors.white,
-                  ),
                   label: Text(
-                    'Simpan Perubahan',
+                    _isSaving ? 'Menyimpan...' : 'Simpan Perubahan',
                     style: GoogleFonts.poppins(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
@@ -647,15 +862,23 @@ class _laman_edit_profilState extends State<laman_edit_profil> {
                         ),
                         TextButton(
                           onPressed: () async {
+                            final firebaseReady =
+                                FirebaseAuthService.instance.isFirebaseReady;
                             await FirebaseAuthService.instance.signOut();
                             if (!context.mounted) return;
-                            Navigator.pushAndRemoveUntil(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const laman_login(),
-                              ),
-                              (route) => false,
-                            );
+                            if (firebaseReady) {
+                              Navigator.of(
+                                context,
+                              ).popUntil((route) => route.isFirst);
+                            } else {
+                              Navigator.pushAndRemoveUntil(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => const laman_login(),
+                                ),
+                                (route) => false,
+                              );
+                            }
                           },
                           child: Text(
                             'Keluar',

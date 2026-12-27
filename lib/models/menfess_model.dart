@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 
 class MenfessComment {
   final String id;
+  final String? userEmail;
   final String authorName;
+  final String? avatarUrl;
   final String timeAgo;
-  final String text;
+  String text;
   int likesCount;
   bool isLiked;
   final String? avatarInitials;
@@ -15,10 +17,13 @@ class MenfessComment {
   final String? replyToUser;
   final String? imagePath;
   final List<MenfessComment> replies;
+  final bool isOwner;
 
   MenfessComment({
     required this.id,
+    this.userEmail,
     required this.authorName,
+    this.avatarUrl,
     required this.timeAgo,
     required this.text,
     this.likesCount = 0,
@@ -29,13 +34,16 @@ class MenfessComment {
     this.replyToUser,
     this.imagePath,
     List<MenfessComment>? replies,
+    this.isOwner = false,
   }) : replies = replies ?? [];
 }
 
 class MenfessPost {
   final String id;
+  final String? userEmail;
   final String authorName;
   final String authorHandle;
+  final String? authorAvatarUrl;
   final String timeAgo;
   final String? targetTitle;
   final String content;
@@ -49,8 +57,10 @@ class MenfessPost {
   int repliesCount;
   int repostCount;
   bool isReposted;
+  String? repostPrivacy;
   bool isSaved;
   final bool isUserPost;
+  final bool isOwner;
   final String? imagePath;
   final String? videoPath;
   final String? musicTitle;
@@ -60,8 +70,10 @@ class MenfessPost {
 
   MenfessPost({
     required this.id,
+    this.userEmail,
     required this.authorName,
     required this.authorHandle,
+    this.authorAvatarUrl,
     required this.timeAgo,
     this.targetTitle,
     required this.content,
@@ -75,8 +87,10 @@ class MenfessPost {
     this.repliesCount = 0,
     this.repostCount = 0,
     this.isReposted = false,
+    this.repostPrivacy,
     this.isSaved = false,
     this.isUserPost = false,
+    this.isOwner = false,
     this.imagePath,
     this.videoPath,
     this.musicTitle,

@@ -30,10 +30,12 @@ class ChatMessage {
 
 class ChatRoom {
   final String id;
+  final String? peerEmail;
   final String name;
   final String tag;
   final Color tagColor;
   final String avatarText;
+  final String? avatarUrl;
   final Color avatarColor;
   final String status;
   final bool hasMegaphone;
@@ -47,10 +49,12 @@ class ChatRoom {
 
   ChatRoom({
     required this.id,
+    this.peerEmail,
     required this.name,
     required this.tag,
     this.tagColor = const Color(0xFF38BDF8),
     required this.avatarText,
+    this.avatarUrl,
     this.avatarColor = const Color(0xFF1E3A8A),
     this.status = 'Aktif 5 menit lalu • Enkripsi Anonim',
     this.hasMegaphone = false,
