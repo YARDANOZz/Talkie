@@ -1,6 +1,7 @@
 // ignore_for_file: camel_case_types
 
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:talkie/models/chat_model.dart';
 import 'package:talkie/services/database_api_service.dart';
@@ -16,6 +17,7 @@ class ChatStore extends ChangeNotifier {
   Timer? _syncTimer;
   int _requestGeneration = 0;
   int _mutationVersion = 0;
+  final Map<String, int> _readVersions = {};
   final Set<String> _pendingChatOpens = {};
   final Set<String> _pendingMessageSends = {};
   final Set<String> _pendingReads = {};
@@ -40,6 +42,7 @@ class ChatStore extends ChangeNotifier {
     stopRealtimeSync();
     _requestGeneration++;
     _mutationVersion++;
+    _readVersions.clear();
     _chats.clear();
     _pendingChatOpens.clear();
     _pendingMessageSends.clear();
@@ -57,6 +60,7 @@ class ChatStore extends ChangeNotifier {
     final requestUid = UserSession.instance.firebaseUid;
     final requestGeneration = _requestGeneration;
     final requestMutationVersion = _mutationVersion;
+    final readVersionSnapshot = Map<String, int>.from(_readVersions);
     final remoteChats = await DatabaseApiService.instance.fetchChats(
       viewerEmail: requestEmail,
     );
@@ -66,6 +70,12 @@ class ChatStore extends ChangeNotifier {
     }
     if (remoteChats != null) {
       if (_mutationVersion != requestMutationVersion) return;
+      for (final room in remoteChats) {
+        if ((_readVersions[room.id] ?? 0) !=
+            (readVersionSnapshot[room.id] ?? 0)) {
+          room.unreadCount = 0;
+        }
+      }
       _chats
         ..clear()
         ..addAll(remoteChats);
@@ -73,21 +83,25 @@ class ChatStore extends ChangeNotifier {
     }
   }
 
-  Future<void> fetchChatRoom(String chatId) async {
+  Future<bool> fetchChatRoom(String chatId) async {
     final requestEmail = UserSession.instance.email;
     final requestUid = UserSession.instance.firebaseUid;
     final requestGeneration = _requestGeneration;
     final requestMutationVersion = _mutationVersion;
+    final requestReadVersion = _readVersions[chatId] ?? 0;
     final remoteChat = await DatabaseApiService.instance.fetchChatById(
       chatId,
       viewerEmail: requestEmail,
     );
     if (!_isSessionCurrent(requestEmail, requestUid) ||
         _requestGeneration != requestGeneration) {
-      return;
+      return false;
     }
-    if (remoteChat == null) return;
-    if (_mutationVersion != requestMutationVersion) return;
+    if (remoteChat == null) return false;
+    if (_mutationVersion != requestMutationVersion) return false;
+    if ((_readVersions[chatId] ?? 0) != requestReadVersion) {
+      remoteChat.unreadCount = 0;
+    }
     final idx = _chats.indexWhere((c) => c.id == chatId);
     if (idx != -1) {
       _chats[idx] = remoteChat;
@@ -95,6 +109,7 @@ class ChatStore extends ChangeNotifier {
       _chats.insert(0, remoteChat);
     }
     notifyListeners();
+    return true;
   }
 
   ChatRoom? getChatById(String id) {
@@ -143,10 +158,7 @@ class ChatStore extends ChangeNotifier {
     return trimmedName.toUpperCase();
   }
 
-  String _buildPendingChatKey({
-    required String name,
-    String? recipientEmail,
-  }) {
+  String _buildPendingChatKey({required String name, String? recipientEmail}) {
     final email = recipientEmail?.trim().toLowerCase() ?? '';
     if (email.isNotEmpty) return 'email:$email';
     return 'name:${name.trim().toLowerCase()}';
@@ -170,7 +182,9 @@ class ChatStore extends ChangeNotifier {
   }) async {
     final trimmedMessage = initialMessage.trim();
     if (trimmedMessage.isEmpty) {
-      return ChatRoomMutationResult.failure('Pesan pertama tidak boleh kosong.');
+      return ChatRoomMutationResult.failure(
+        'Pesan pertama tidak boleh kosong.',
+      );
     }
     final pendingKey = _buildPendingChatKey(
       name: name,
@@ -187,15 +201,9 @@ class ChatStore extends ChangeNotifier {
 
     _pendingChatOpens.add(pendingKey);
     try {
-      final existing = findExistingChat(
-        peerEmail: recipientEmail,
-        name: name,
-      );
+      final existing = findExistingChat(peerEmail: recipientEmail, name: name);
       if (existing != null) {
-        final sendResult = await sendMessage(
-          existing.id,
-          trimmedMessage,
-        );
+        final sendResult = await sendMessage(existing.id, trimmedMessage);
         if (!_isSessionCurrent(requestEmail, requestUid) ||
             _requestGeneration != requestGeneration) {
           return ChatRoomMutationResult.failure(
@@ -224,11 +232,15 @@ class ChatStore extends ChangeNotifier {
                   ? 'Anonim #${now.millisecondsSinceEpoch % 1000}'
                   : 'Teman Talkie')
             : trimmedName,
-        tag: tag.trim().isNotEmpty ? tag.trim() : (isAnonim ? 'Curhat' : 'Teman'),
+        tag: tag.trim().isNotEmpty
+            ? tag.trim()
+            : (isAnonim ? 'Curhat' : 'Teman'),
         tagColor: isAnonim ? const Color(0xFF38BDF8) : const Color(0xFF10B981),
         avatarText: _buildAvatarText(trimmedName),
         avatarUrl: isAnonim ? null : recipientAvatarUrl,
-        avatarColor: isAnonim ? const Color(0xFF1E3A8A) : const Color(0xFF0F766E),
+        avatarColor: isAnonim
+            ? const Color(0xFF1E3A8A)
+            : const Color(0xFF0F766E),
         status: 'Aktif baru saja • Enkripsi Anonim',
         hasMegaphone: isAnonim,
         hasOnlineDot: true,
@@ -311,7 +323,8 @@ class ChatStore extends ChangeNotifier {
     } else if (type == MessageType.video) {
       preview = text.trim().isNotEmpty ? text.trim() : '🎥 Video';
     } else if (type == MessageType.audio) {
-      preview = '🎵 Audio${duration != null && duration.trim().isNotEmpty ? ' (${duration.trim()})' : ''}';
+      preview =
+          '🎵 Audio${duration != null && duration.trim().isNotEmpty ? ' (${duration.trim()})' : ''}';
     } else if (type == MessageType.file) {
       preview = '📄 Dokumen: ${fileName ?? "File"}';
     } else if (type == MessageType.sticker) {
@@ -394,8 +407,7 @@ class ChatStore extends ChangeNotifier {
 
     _pendingReads.add(chatId);
     try {
-      final result =
-          await DatabaseApiService.instance.markChatAsRead(chatId);
+      final result = await DatabaseApiService.instance.markChatAsRead(chatId);
       if (!_isSessionCurrent(requestEmail, requestUid) ||
           _requestGeneration != requestGeneration) {
         return ContentMutationResult.failure(
@@ -404,10 +416,12 @@ class ChatStore extends ChangeNotifier {
       }
       if (!result.success) return result;
 
-      _mutationVersion++;
+      _readVersions[chatId] = (_readVersions[chatId] ?? 0) + 1;
       final latest = getChatById(chatId);
       if (latest != null && latest.unreadCount > 0) {
         latest.unreadCount = 0;
+        _chats.removeWhere((c) => c.id == chatId);
+        _chats.insert(0, latest);
         notifyListeners();
       }
       return result;
